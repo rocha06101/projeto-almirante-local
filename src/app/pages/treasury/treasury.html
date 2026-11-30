@@ -4,20 +4,22 @@
     </div>
     <section>
         @if (permissoes.tem('financeiro.tesouraria.consultar')) {
-        <div class="kpi-components">
-            <app-kpi-component icon="/icons/wallet-icon.svg" title="Saldo em caixa" value="R$1000"
-                description="saldo disponível" backgroundColor="light-dark(#E5F0FD, var(--theme-info-surface))"
-                style="--kpi-icon-color: var(--theme-info-text)"></app-kpi-component>
-            <app-kpi-component icon="/icons/arrow-icon-green.svg" title="Receita do mês" value="R$200"
-                description="total de entradas" backgroundColor="light-dark(#E3F9EC, var(--theme-success-surface))"
-                style="--kpi-icon-color: var(--theme-success-text)"></app-kpi-component>
-            <app-kpi-component icon="/icons/arrow-icon-red.svg" title="Despesas do mês" value="R$150"
-                description="total do saldo" backgroundColor="light-dark(#FFE2E5, var(--theme-danger-surface))"
-                style="--kpi-icon-color: var(--theme-danger-text)"></app-kpi-component>
-            <app-kpi-component icon="/icons/calendar-alert-outline.svg" title="Mensalidades pendentes" value="7"
-                description="Em abertos" backgroundColor="light-dark(#FFEAD4, var(--theme-warning-surface))"
-                style="--kpi-icon-color: var(--theme-warning-text)"></app-kpi-component>
-        </div>
+        @if (indicadores(); as valores) {
+            <div class="kpi-components">
+                <app-kpi-component icon="/icons/wallet-icon.svg" title="Saldo em caixa" [value]="valores.saldoEmCaixa"
+                    description="saldo disponível" backgroundColor="light-dark(#E5F0FD, var(--theme-info-surface))"
+                    style="--kpi-icon-color: var(--theme-info-text)"></app-kpi-component>
+                <app-kpi-component icon="/icons/arrow-icon-green.svg" title="Receita do mês" [value]="valores.receitaMes"
+                    description="total de entradas" backgroundColor="light-dark(#E3F9EC, var(--theme-success-surface))"
+                    style="--kpi-icon-color: var(--theme-success-text)"></app-kpi-component>
+                <app-kpi-component icon="/icons/arrow-icon-red.svg" title="Despesas do mês" [value]="valores.despesasMes"
+                    description="Saídas pagas no mês" backgroundColor="light-dark(#FFE2E5, var(--theme-danger-surface))"
+                    style="--kpi-icon-color: var(--theme-danger-text)"></app-kpi-component>
+                <app-kpi-component icon="/icons/calendar-alert-outline.svg" title="Mensalidades pendentes" [value]="valores.mensalidadesPendentes"
+                    description="Cobranças de mensalidade em aberto" backgroundColor="light-dark(#FFEAD4, var(--theme-warning-surface))"
+                    style="--kpi-icon-color: var(--theme-warning-text)"></app-kpi-component>
+            </div>
+        }
 
         <div class="chart-container">
             <div class="chart-text">
@@ -27,17 +29,17 @@
 
 
             <div class="chart-canvas-wrapper">
-                @if (carregandoGrafico()) {
+                @if (carregandoResumo()) {
                 <p role="status">
                     Carregando dados financeiros...
                 </p>
-                } @else if (acessoNegadoGrafico()) {
+                } @else if (acessoNegadoResumo()) {
                 <p role="alert">
                     Você não possui permissão para consultar o resumo da tesouraria.
                 </p>
-                } @else if (erroGrafico()) {
+                } @else if (erroResumo()) {
                 <p role="alert">
-                    {{ erroGrafico() }}
+                    {{ erroResumo() }}
                 </p>
                 } @else if (!barChartData.labels?.length) {
                 <p role="status">

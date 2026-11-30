@@ -926,6 +926,7 @@ describe('MyProfile', () => {
     http.expectOne({ method: 'GET', url: '/api/Auth/troca-email' }).flush({ expiraEmUtc: null });
     fixture.detectChanges();
     expect(dialog.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(profile.email);
+    expect(toast.toasts()).toHaveLength(0);
     fill(dialog, 'novoEmail', 'novo@example.test');
     fill(dialog, 'senhaAtualSolicitante', 'senha de teste');
     const form = dialog.querySelector('form')!;
@@ -938,18 +939,19 @@ describe('MyProfile', () => {
     expect(request.request.headers.get('X-CSRF-TOKEN')).toBe('csrf-teste');
     request.flush({ expiraEmUtc: expiry }, { status: 202, statusText: 'Accepted' });
     fixture.detectChanges();
-    expect(dialog.textContent).toContain('Alteração pendente');
+    expect(dialog.querySelector('[formcontrolname="codigoEmailAtual"]')).toBeTruthy();
     expect(fixture.componentInstance.emailResumo.value).toBe(profile.email);
     expect(fixture.componentInstance.emailCredenciais.value).toBe(profile.email);
     expect(expire).not.toHaveBeenCalled();
-    expect(toast.toasts()).toHaveLength(0);
+    expect(toast.toasts()).toEqual([expect.objectContaining({ type: 'info', message: expect.stringContaining('Solicitação recebida') })]);
+    toast.clear();
 
     dialog.querySelector<HTMLButtonElement>('[aria-label="Fechar"]')!.click();
     fixture.detectChanges();
     dialog = openEmailModal();
     http.expectOne({ method: 'GET', url: '/api/Auth/troca-email' }).flush({ expiraEmUtc: expiry });
     fixture.detectChanges();
-    expect(dialog.textContent).toContain('Alteração pendente');
+    expect(dialog.querySelector('[formcontrolname="codigoEmailAtual"]')).toBeTruthy();
     expect(dialog.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(profile.email);
 
     fill(dialog, 'codigoEmailAtual', 'A'.repeat(32));
@@ -961,7 +963,8 @@ describe('MyProfile', () => {
     expect(expire).not.toHaveBeenCalled();
     confirmation.flush(null, { status: 204, statusText: 'No Content' });
     expect(expire).toHaveBeenCalledOnce();
-    expect(toast.toasts()[0]?.message).toContain('Entre novamente com o novo endereço');
+    expect(toast.toasts().filter(item => item.type === 'success').map(item => item.message))
+      .toEqual(['E-mail alterado com sucesso. Entre com seu novo e-mail.']);
     http.verify();
   });
 
@@ -987,11 +990,49 @@ describe('MyProfile', () => {
     http.expectOne(`/api/Auth/troca-email/${confirming ? 'confirmar' : 'solicitar'}`)
       .flush({ codigo }, { status, statusText: 'Erro' });
     fixture.detectChanges();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(dialog.querySelector('[role="alert"], [role="status"]')).toBeNull();
     expect(fixture.componentInstance.emailResumo.value).toBe(profile.email);
     expect(fixture.componentInstance.emailCredenciais.value).toBe(profile.email);
     expect(expire).not.toHaveBeenCalled();
-    expect(TestBed.inject(ToastService).toasts()).toHaveLength(0);
+    const errors = TestBed.inject(ToastService).toasts().filter(item => item.type === 'error');
+    expect(errors.map(item => item.message)).toEqual([expect.stringContaining(message)]);
+    http.verify();
+  });
+
+  it('distingue API sem a rota de consulta de uma consulta válida sem pendência', () => {
+    const http = TestBed.inject(HttpTestingController);
+    const toast = TestBed.inject(ToastService);
+    const dialog = openEmailModal();
+    http.expectOne('/api/Auth/troca-email').flush({}, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+
+    expect(dialog.querySelector('form, [role="alert"]')).toBeNull();
+    expect(toast.toasts().map(item => item.message))
+      .toEqual(['A API conectada não oferece a troca de e-mail. Procure o Secretário.']);
+
+    dialog.querySelector<HTMLButtonElement>('.password-modal-actions button')!.click();
+    http.expectOne('/api/Auth/troca-email').flush({ expiraEmUtc: null });
+    fixture.detectChanges();
+    expect(dialog.querySelector('form')).toBeTruthy();
+    expect(toast.toasts()).toHaveLength(1);
+    http.verify();
+  });
+
+  it('orienta por toast e foca o primeiro campo inválido sem chamar a API', () => {
+    const http = TestBed.inject(HttpTestingController);
+    const dialog = openEmailModal();
+    http.expectOne('/api/Auth/troca-email').flush({ expiraEmUtc: null });
+    fixture.detectChanges();
+
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
+
+    const email = dialog.querySelector('[formcontrolname="novoEmail"]');
+    expect(document.activeElement).toBe(email);
+    expect(email?.getAttribute('aria-invalid')).toBe('true');
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    expect(TestBed.inject(ToastService).toasts().map(item => item.message))
+      .toEqual(['Informe um novo e-mail válido e a senha atual.']);
     http.verify();
   });
 

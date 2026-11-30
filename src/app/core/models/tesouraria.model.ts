@@ -7,5 +7,9 @@ export interface TesourariaCompetencia {
 }
 
 export interface TesourariaResumoResponse {
+  saldoEmCaixa: number;
+  receitaMes: number;
+  despesasMes: number;
+  mensalidadesPendentes: number;
   receitasDespesas: TesourariaCompetencia[];
 }

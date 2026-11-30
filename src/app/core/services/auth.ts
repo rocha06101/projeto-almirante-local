@@ -221,6 +221,18 @@ export class AuthService {
     );
   }
 
+  consultarTrocaEmail(): Observable<{ expiraEmUtc: string | null }> {
+    return this.api.get('/Auth/troca-email');
+  }
+
+  solicitarTrocaEmail(request: { novoEmail: string; senhaAtualSolicitante: string }): Observable<{ expiraEmUtc: string }> {
+    return this.comCsrf(headers => this.api.post('/Auth/troca-email/solicitar', request, { headers }));
+  }
+
+  confirmarTrocaEmail(request: { codigoEmailAtual: string; codigoNovoEmail: string }): Observable<void> {
+    return this.comCsrf(headers => this.api.post('/Auth/troca-email/confirmar', request, { headers }));
+  }
+
   comCsrf<T>(enviar: (headers: Record<string, string>) => Observable<T>): Observable<T> {
     return this.csrfToken(true).pipe(
       switchMap(csrf => enviar({ [CSRF_HEADER]: csrf })),

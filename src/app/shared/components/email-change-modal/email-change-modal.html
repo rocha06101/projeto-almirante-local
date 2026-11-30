@@ -1,0 +1,65 @@
+<div class="password-modal-backdrop" (click)="close()" (keydown.escape)="close()">
+  <section class="password-modal" role="dialog" aria-modal="true"
+    aria-labelledby="email-modal-title" (click)="$event.stopPropagation()">
+    <header class="password-modal-header">
+      <h2 id="email-modal-title">Alterar e-mail</h2>
+      <button type="button" class="password-modal-close" aria-label="Fechar"
+        (click)="close()" [disabled]="busy()">×</button>
+    </header>
+
+    <div class="password-modal-body">
+      <label class="password-modal-field">
+        E-mail atual
+        <span class="password-modal-input"><input [value]="currentEmail" readonly></span>
+      </label>
+      @if (error()) {
+        <p role="alert">{{ error() }}</p>
+      }
+      <p>Se você perdeu acesso ao endereço atual, procure a Secretaria.</p>
+    </div>
+    @if (expires(); as expiration) {
+      <form [formGroup]="confirmationForm" (ngSubmit)="confirm()">
+        <div class="password-modal-body">
+          <p role="status">Alteração pendente. Consulte as caixas do e-mail atual e do novo e informe os dois códigos. Os códigos expiram às {{ expiration | date:'HH:mm' }}.</p>
+          <label class="password-modal-field">
+            Código do e-mail atual
+            <span class="password-modal-input">
+              <input type="password" autocomplete="off" maxlength="32" formControlName="codigoEmailAtual">
+            </span>
+          </label>
+          <label class="password-modal-field">
+            Código do novo e-mail
+            <span class="password-modal-input">
+              <input type="password" autocomplete="off" maxlength="32" formControlName="codigoNovoEmail">
+            </span>
+          </label>
+        </div>
+        <footer class="password-modal-actions">
+          <button type="button" class="password-modal-cancel" (click)="restart()" [disabled]="busy()">Nova solicitação</button>
+          <button type="submit" class="password-modal-save" [disabled]="busy()">Confirmar alteração</button>
+        </footer>
+      </form>
+    } @else {
+      <form [formGroup]="requestForm" (ngSubmit)="request()">
+        <div class="password-modal-body">
+          <label class="password-modal-field">
+            Novo e-mail
+            <span class="password-modal-input">
+              <input type="email" autocomplete="email" maxlength="100" formControlName="novoEmail">
+            </span>
+          </label>
+          <label class="password-modal-field">
+            Senha atual
+            <span class="password-modal-input">
+              <input type="password" autocomplete="current-password" maxlength="1024" formControlName="senhaAtualSolicitante">
+            </span>
+          </label>
+        </div>
+        <footer class="password-modal-actions">
+          <button type="button" class="password-modal-cancel" (click)="close()" [disabled]="busy()">Cancelar</button>
+          <button type="submit" class="password-modal-save" [disabled]="busy()">Solicitar alteração</button>
+        </footer>
+      </form>
+    }
+  </section>
+</div>

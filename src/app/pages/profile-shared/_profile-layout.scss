@@ -187,10 +187,12 @@
   .container-down-button {
     display: flex;
     justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
     margin-top: 0.25rem;
 
     app-refresh-button {
-      width: 6.5rem;
+      width: 8rem;
     }
   }
 }

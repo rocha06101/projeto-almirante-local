@@ -1,4 +1,5 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
@@ -86,6 +87,8 @@ describe('MyProfile', () => {
         { provide: UserService, useValue: service },
         { provide: UserAvatarService, useValue: userAvatar },
         provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
       ],
     }).compileComponents();
 
@@ -879,15 +882,15 @@ describe('MyProfile', () => {
     expect(service.atualizarMeuPerfil).not.toHaveBeenCalled();
   });
 
-  it('oferece apenas a alteração de senha em Credenciais e preserva a navegação para a Home', () => {
+  it('abre o modal da ação Alterar senha e preserva a navegação para a Home', () => {
     const page = fixture.nativeElement as HTMLElement;
     const credentialButtons = [...page.querySelectorAll<HTMLButtonElement>('.container-down button')];
 
-    expect(credentialButtons.map(button => button.textContent?.trim())).toEqual(['Alterar senha']);
+    expect(credentialButtons.map(button => button.textContent?.trim())).toEqual(['Alterar e-mail', 'Alterar senha']);
     expect(page.querySelector<HTMLInputElement>('.container-down app-primary-input input')?.disabled)
       .toBe(true);
 
-    credentialButtons[0].click();
+    credentialButtons.find(button => button.textContent?.trim() === 'Alterar senha')!.click();
     fixture.detectChanges();
     expect(page.querySelector('[role="dialog"]')?.textContent).toContain('Alterar senha');
 
@@ -896,4 +899,100 @@ describe('MyProfile', () => {
     page.querySelector<HTMLButtonElement>('.cancel-button')?.click();
     expect(navigateSpy).toHaveBeenCalledWith(['/']);
   });
+  function openEmailModal() {
+    const page = fixture.nativeElement as HTMLElement;
+    [...page.querySelectorAll<HTMLButtonElement>('.container-down button')]
+      .find(button => button.textContent?.trim() === 'Alterar e-mail')!.click();
+    fixture.detectChanges();
+    const dialog = page.querySelector<HTMLElement>('app-email-change-modal [role="dialog"]')!;
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Alterar e-mail');
+    return dialog;
+  }
+
+  function fill(dialog: HTMLElement, field: string, value: string): void {
+    const input = dialog.querySelector<HTMLInputElement>(`[formcontrolname="${field}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+
+  const expiry = '2026-11-30T22:00:00Z';
+
+  it('solicita uma vez, recupera a pendência ao reabrir e encerra a sessão após confirmar', () => {
+    const http = TestBed.inject(HttpTestingController);
+    const auth = TestBed.inject(AuthService);
+    const expire = vi.spyOn(auth, 'expireSession').mockImplementation(() => undefined);
+    const toast = TestBed.inject(ToastService);
+    let dialog = openEmailModal();
+    http.expectOne({ method: 'GET', url: '/api/Auth/troca-email' }).flush({ expiraEmUtc: null });
+    fixture.detectChanges();
+    expect(dialog.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(profile.email);
+    fill(dialog, 'novoEmail', 'novo@example.test');
+    fill(dialog, 'senhaAtualSolicitante', 'senha de teste');
+    const form = dialog.querySelector('form')!;
+    form.dispatchEvent(new Event('submit'));
+    form.dispatchEvent(new Event('submit'));
+
+    http.expectOne({ method: 'GET', url: '/api/Auth/csrf' }).flush({ csrfToken: 'csrf-teste' });
+    const request = http.expectOne({ method: 'POST', url: '/api/Auth/troca-email/solicitar' });
+    expect(request.request.body).toEqual({ novoEmail: 'novo@example.test', senhaAtualSolicitante: 'senha de teste' });
+    expect(request.request.headers.get('X-CSRF-TOKEN')).toBe('csrf-teste');
+    request.flush({ expiraEmUtc: expiry }, { status: 202, statusText: 'Accepted' });
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('Alteração pendente');
+    expect(fixture.componentInstance.emailResumo.value).toBe(profile.email);
+    expect(fixture.componentInstance.emailCredenciais.value).toBe(profile.email);
+    expect(expire).not.toHaveBeenCalled();
+    expect(toast.toasts()).toHaveLength(0);
+
+    dialog.querySelector<HTMLButtonElement>('[aria-label="Fechar"]')!.click();
+    fixture.detectChanges();
+    dialog = openEmailModal();
+    http.expectOne({ method: 'GET', url: '/api/Auth/troca-email' }).flush({ expiraEmUtc: expiry });
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('Alteração pendente');
+    expect(dialog.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(profile.email);
+
+    fill(dialog, 'codigoEmailAtual', 'A'.repeat(32));
+    fill(dialog, 'codigoNovoEmail', 'B'.repeat(32));
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit'));
+    http.expectOne({ method: 'GET', url: '/api/Auth/csrf' }).flush({ csrfToken: 'csrf-teste' });
+    const confirmation = http.expectOne({ method: 'POST', url: '/api/Auth/troca-email/confirmar' });
+    expect(confirmation.request.body).toEqual({ codigoEmailAtual: 'A'.repeat(32), codigoNovoEmail: 'B'.repeat(32) });
+    expect(expire).not.toHaveBeenCalled();
+    confirmation.flush(null, { status: 204, statusText: 'No Content' });
+    expect(expire).toHaveBeenCalledOnce();
+    expect(toast.toasts()[0]?.message).toContain('Entre novamente com o novo endereço');
+    http.verify();
+  });
+
+  it.each([
+    [400, 'prova_invalida', 'expiraram ou já foram usados', true],
+    [409, 'email_em_uso', 'já está em uso', true],
+    [503, 'entrega_indisponivel', 'Não foi possível enviar os códigos', false],
+  ])('exibe a orientação para HTTP %s sem alterar o perfil', (status, codigo, message, confirming) => {
+    const http = TestBed.inject(HttpTestingController);
+    const expire = vi.spyOn(TestBed.inject(AuthService), 'expireSession');
+    const dialog = openEmailModal();
+    http.expectOne('/api/Auth/troca-email').flush({ expiraEmUtc: confirming ? expiry : null });
+    fixture.detectChanges();
+    if (confirming) {
+      fill(dialog, 'codigoEmailAtual', 'A'.repeat(32));
+      fill(dialog, 'codigoNovoEmail', 'B'.repeat(32));
+    } else {
+      fill(dialog, 'novoEmail', 'novo@example.test');
+      fill(dialog, 'senhaAtualSolicitante', 'senha de teste');
+    }
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit'));
+    http.expectOne('/api/Auth/csrf').flush({ csrfToken: 'csrf-teste' });
+    http.expectOne(`/api/Auth/troca-email/${confirming ? 'confirmar' : 'solicitar'}`)
+      .flush({ codigo }, { status, statusText: 'Erro' });
+    fixture.detectChanges();
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(fixture.componentInstance.emailResumo.value).toBe(profile.email);
+    expect(fixture.componentInstance.emailCredenciais.value).toBe(profile.email);
+    expect(expire).not.toHaveBeenCalled();
+    expect(TestBed.inject(ToastService).toasts()).toHaveLength(0);
+    http.verify();
+  });
+
 });

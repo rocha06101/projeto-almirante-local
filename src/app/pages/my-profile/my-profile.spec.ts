@@ -104,6 +104,7 @@ describe('MyProfile', () => {
     expect(component.form.controls.nome.enabled).toBe(true);
     expect(component.form.controls.cpf.disabled).toBe(true);
     expect(component.emailResumo.value).toBe('ana@example.com');
+    expect(component.emailCredenciais.value).toBe('ana@example.com');
     expect(component.cargoResumo.value).toBe('Administrador');
     expect(component.form.controls.cpf.value).toBe('52998224725');
     expect(component.form.controls.rg.value).toBe('123456789');
@@ -878,9 +879,15 @@ describe('MyProfile', () => {
     expect(service.atualizarMeuPerfil).not.toHaveBeenCalled();
   });
 
-  it('preserva o modal de senha e navega de volta para a Home', () => {
+  it('oferece apenas a alteração de senha em Credenciais e preserva a navegação para a Home', () => {
     const page = fixture.nativeElement as HTMLElement;
-    page.querySelector<HTMLButtonElement>('.container-down-button button')?.click();
+    const credentialButtons = [...page.querySelectorAll<HTMLButtonElement>('.container-down button')];
+
+    expect(credentialButtons.map(button => button.textContent?.trim())).toEqual(['Alterar senha']);
+    expect(page.querySelector<HTMLInputElement>('.container-down app-primary-input input')?.disabled)
+      .toBe(true);
+
+    credentialButtons[0].click();
     fixture.detectChanges();
     expect(page.querySelector('[role="dialog"]')?.textContent).toContain('Alterar senha');
 

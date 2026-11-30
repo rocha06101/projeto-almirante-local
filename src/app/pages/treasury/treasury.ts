@@ -7,8 +7,21 @@ import { ChartConfiguration, ChartData } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { ThemeService } from '../../core/services/theme';
 import { TesourariaService } from '../../core/services/tesouraria';
-import { TesourariaCompetencia } from '../../core/models/tesouraria.model';
+import { TesourariaCompetencia, TesourariaResumoResponse } from '../../core/models/tesouraria.model';
 import { ToastService } from '../../core/services/toast.service';
+
+const moeda = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatarMoeda(valor: unknown): string {
+  return typeof valor === 'number' && Number.isFinite(valor)
+    ? moeda.format(valor)
+    : 'Indisponível';
+}
 
 @Component({
   selector: 'app-treasury',
@@ -21,9 +34,27 @@ export class Treasury implements OnInit {
 
   private readonly theme = inject(ThemeService);
   private readonly tesourariaService = inject(TesourariaService);
-  readonly carregandoGrafico = signal(false);
-  readonly erroGrafico = signal<string | null>(null);
-  readonly acessoNegadoGrafico = signal(false);
+  readonly carregandoResumo = signal(false);
+  readonly erroResumo = signal<string | null>(null);
+  readonly acessoNegadoResumo = signal(false);
+  private readonly resumo = signal<TesourariaResumoResponse | null>(null);
+  readonly indicadores = computed(() => {
+    const resumo = this.resumo();
+    if (!resumo) {
+      return null;
+    }
+
+    const mensalidades = resumo.mensalidadesPendentes;
+    return {
+      saldoEmCaixa: formatarMoeda(resumo.saldoEmCaixa),
+      receitaMes: formatarMoeda(resumo.receitaMes),
+      despesasMes: formatarMoeda(resumo.despesasMes),
+      mensalidadesPendentes: Number.isInteger(mensalidades) && mensalidades >= 0
+        ? String(mensalidades)
+        : 'Indisponível',
+    };
+  });
+
   private readonly toast = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -94,39 +125,38 @@ export class Treasury implements OnInit {
     };
   });
 
- 
-ngOnInit(): void {
-  if (!this.permissoes.tem('financeiro.tesouraria.consultar')) {
-    return;
+  ngOnInit(): void {
+    if (!this.permissoes.tem('financeiro.tesouraria.consultar')) {
+      return;
+    }
+
+    this.carregandoResumo.set(true);
+    this.erroResumo.set(null);
+    this.acessoNegadoResumo.set(false);
+
+    this.tesourariaService.obterResumo()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (resumo) => {
+          this.resumo.set(resumo);
+          this.atualizarGrafico(resumo.receitasDespesas ?? []);
+          this.carregandoResumo.set(false);
+        },
+        error: (erro) => {
+          this.resumo.set(null);
+          this.atualizarGrafico([]);
+          this.carregandoResumo.set(false);
+
+          if (erro.status === 403) {
+            this.acessoNegadoResumo.set(true);
+          } else {
+            const mensagem = 'Não foi possível carregar o resumo da tesouraria.';
+            this.erroResumo.set(mensagem);
+            this.toast.error(mensagem);
+          }
+        },
+      });
   }
-
-  this.carregandoGrafico.set(true);
-  this.erroGrafico.set(null);
-  this.acessoNegadoGrafico.set(false);
-
-  this.tesourariaService.obterResumo()
-    .pipe(takeUntilDestroyed(this.destroyRef))
-    .subscribe({
-      next: (resumo) => {
-        this.atualizarGrafico(resumo.receitasDespesas ?? []);
-        this.carregandoGrafico.set(false);
-      },
-      error: (erro) => {
-        this.atualizarGrafico([]);
-        this.carregandoGrafico.set(false);
-
-        if (erro.status === 403) {
-          this.acessoNegadoGrafico.set(true);
-        } else {
-          const mensagem = 'Não foi possível carregar o resumo da tesouraria.';
-          this.erroGrafico.set(mensagem);
-          this.toast.error(mensagem);
-        }
-      },
-    });
-}
-
-
 
   private atualizarGrafico(competencias: TesourariaCompetencia[]): void {
     const meses = [

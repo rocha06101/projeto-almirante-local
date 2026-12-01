@@ -1,0 +1,70 @@
+<div class="password-modal-backdrop" (click)="close()" (keydown.escape)="close()">
+  <section class="password-modal" role="dialog" aria-modal="true"
+    aria-labelledby="email-modal-title" (click)="$event.stopPropagation()">
+    <header class="password-modal-header">
+      <h2 id="email-modal-title">Alterar e-mail</h2>
+      <button type="button" class="password-modal-close" aria-label="Fechar"
+        (click)="close()" [disabled]="busy()">×</button>
+    </header>
+
+    <div class="password-modal-body">
+      <label class="password-modal-field">
+        E-mail atual
+        <span class="password-modal-input"><input [value]="currentEmail" readonly></span>
+      </label>
+      <p>Se você perdeu o acesso ao e-mail atual, procure o Secretário.</p>
+    </div>
+    @if (expires(); as expiration) {
+      <form [formGroup]="confirmationForm" (ngSubmit)="confirm()">
+        <div class="password-modal-body">
+          <p>Informe os códigos enviados ao e-mail atual e ao novo. Prazo: {{ expiration | date:'HH:mm' }}.</p>
+          <label class="password-modal-field">
+            Código do e-mail atual
+            <span class="password-modal-input" [class.invalid]="confirmationForm.controls.codigoEmailAtual.touched && confirmationForm.controls.codigoEmailAtual.invalid">
+              <input type="password" autocomplete="off" maxlength="32" formControlName="codigoEmailAtual"
+                [attr.aria-invalid]="(confirmationForm.controls.codigoEmailAtual.touched && confirmationForm.controls.codigoEmailAtual.invalid) || null">
+            </span>
+          </label>
+          <label class="password-modal-field">
+            Código do novo e-mail
+            <span class="password-modal-input" [class.invalid]="confirmationForm.controls.codigoNovoEmail.touched && confirmationForm.controls.codigoNovoEmail.invalid">
+              <input type="password" autocomplete="off" maxlength="32" formControlName="codigoNovoEmail"
+                [attr.aria-invalid]="(confirmationForm.controls.codigoNovoEmail.touched && confirmationForm.controls.codigoNovoEmail.invalid) || null">
+            </span>
+          </label>
+        </div>
+        <footer class="password-modal-actions">
+          <button type="button" class="password-modal-cancel" (click)="restart()" [disabled]="busy()">Nova solicitação</button>
+          <button type="submit" class="password-modal-save" [disabled]="busy()">Confirmar alteração</button>
+        </footer>
+      </form>
+    } @else if (available()) {
+      <form [formGroup]="requestForm" (ngSubmit)="request()">
+        <div class="password-modal-body">
+          <label class="password-modal-field">
+            Novo e-mail
+            <span class="password-modal-input" [class.invalid]="requestForm.controls.novoEmail.touched && requestForm.controls.novoEmail.invalid">
+              <input type="email" autocomplete="email" maxlength="100" formControlName="novoEmail"
+                [attr.aria-invalid]="(requestForm.controls.novoEmail.touched && requestForm.controls.novoEmail.invalid) || null">
+            </span>
+          </label>
+          <label class="password-modal-field">
+            Senha atual
+            <span class="password-modal-input" [class.invalid]="requestForm.controls.senhaAtualSolicitante.touched && requestForm.controls.senhaAtualSolicitante.invalid">
+              <input type="password" autocomplete="current-password" maxlength="1024" formControlName="senhaAtualSolicitante"
+                [attr.aria-invalid]="(requestForm.controls.senhaAtualSolicitante.touched && requestForm.controls.senhaAtualSolicitante.invalid) || null">
+            </span>
+          </label>
+        </div>
+        <footer class="password-modal-actions">
+          <button type="button" class="password-modal-cancel" (click)="close()" [disabled]="busy()">Cancelar</button>
+          <button type="submit" class="password-modal-save" [disabled]="busy()">Solicitar alteração</button>
+        </footer>
+      </form>
+    } @else if (!busy()) {
+      <footer class="password-modal-actions">
+        <button type="button" class="password-modal-save" (click)="checkPending()">Consultar novamente</button>
+      </footer>
+    }
+  </section>
+</div>

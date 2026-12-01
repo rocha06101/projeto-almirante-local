@@ -99,3 +99,14 @@ Regras da API refletidas na UI: `finalidade` é lista fechada (Mensalidade, Camp
 `categoria` Evento/Clube; `tipoFluxo` Entrada/Saida; vencimento (`yyyy-MM-dd`) não pode estar no passado ao registrar;
 lançamentos gerados por evento (`eventoId`) só se alteram em `/api/Eventos`. O beneficiário vem de `GET /api/Usuarios`.
 O menu lateral lista apenas destinos com página: Dashboard, Desbravadores e Tesouraria. A rota antiga `/lancamentos` redireciona para Tesouraria.
+
+### Alteração de e-mail do titular
+
+Use uma instância do backend que inclua as rotas `/api/Auth/troca-email` da #196 e a migration `AddTrocaEmail`.
+Confira a instância no Swagger antes de abrir o modal. A consulta autenticada retorna `200` com
+`{"expiraEmUtc":null}` quando não há pendência. Um `404` indica que a rota não está disponível no destino consultado.
+
+Para testar contra um backend da branch de implementação em outra porta, use
+`API_TARGET=https://localhost:18444 npm start -- --port 14200`. O comando `npm run start:local`
+usa o proxy fixo da porta 8444. Em `Development`, configure `TrocaEmail__DiretorioDesenvolvimento`
+no backend com um diretório privado existente para receber os dois arquivos EML de uma conta de teste.

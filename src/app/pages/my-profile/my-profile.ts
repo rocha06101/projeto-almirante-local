@@ -34,6 +34,7 @@ import { AuthService } from '../../core/services/auth';
 import { User as UserService } from '../../core/services/user';
 import { UserAvatarService } from '../../core/services/user-avatar.service';
 import { ToastService } from '../../core/services/toast.service';
+import { EmailChangeModal } from '../../shared/components/email-change-modal/email-change-modal';
 import { PasswordChangeModal } from '../../shared/components/password-change-modal/password-change-modal';
 import { PrimaryInput } from '../../shared/components/primary-input/primary-input';
 import { PrimarySelect } from '../../shared/components/primary-select/primary-select';
@@ -64,6 +65,7 @@ interface CepFeedback {
     PrimarySelect,
     PrimaryTextarea,
     PasswordChangeModal,
+    EmailChangeModal,
   ],
 })
 export class MyProfile implements OnInit, OnDestroy {
@@ -80,6 +82,7 @@ export class MyProfile implements OnInit, OnDestroy {
   readonly isLoading = signal(true);
   readonly isLoaded = signal(false);
   readonly passwordModalOpen = signal(false);
+  readonly emailModalOpen = signal(false);
   readonly saving = signal(false);
   readonly photoSaving = signal(false);
   readonly photoLoading = signal(false);

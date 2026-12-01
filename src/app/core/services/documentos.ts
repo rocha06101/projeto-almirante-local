@@ -102,6 +102,7 @@ export class DocumentosService {
   }
 
   excluir(id: string, versao: string, justificativa: string) {
+    // Contrato do DELETE da SecretariaDocumentosController: justificativa obrigatória (1-255 caracteres) e versão.
     return this.api.delete<void>(this.caminhoDocumento(id), { body: { justificativa, versao } });
   }
 

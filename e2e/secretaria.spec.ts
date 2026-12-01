@@ -1922,14 +1922,18 @@ test('grade consulta uma página, preserva a ordem e pesquisa títulos fora da p
   await expect(painel.getByText('21 documentos')).toBeVisible();
   expect(consultas).toEqual([{ page: 1, pageSize: 20, busca: null }]);
 
-  await paginacao.getByRole('button', { name: 'Próxima' }).press('Enter');
-  await expect(grade.getByRole('rowheader')).toHaveText(titulo);
+  const proxima = paginacao.getByRole('button', { name: 'Próxima' });
+  await proxima.click();
+  await expect(grade.getByRole('rowheader')).toHaveText([titulo]);
+  await expect(proxima).toBeFocused();
   await expect(paginacao).toContainText('Página 2 de 2');
   expect(consultas.at(-1)).toEqual({ page: 2, pageSize: 20, busca: null });
 
   await buscaAcervo(page).fill('resposta antiga');
   await iniciouBuscaAntiga.promise;
-  await expect(painel.getByRole('status')).toHaveText('Carregando documentos…');
+  await expect(painel.getByRole('region', { name: 'Documentos' })).toHaveAttribute('aria-busy', 'true');
+  await expect(grade.getByRole('rowheader')).toHaveText(titulo);
+  await expect(grade).toHaveCSS('opacity', '0.65');
   await buscaAcervo(page).fill('diretoria 23/11');
   await expect(grade.getByRole('rowheader')).toHaveText(titulo);
   liberarBuscaAntiga.resolve();

@@ -1862,7 +1862,7 @@ test('edição atualiza os formatos da grade e exporta o conteúdo mais recente 
     requisicoesExportacao.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
     return route.fulfill({
       contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      body: Buffer.from(conteudoAtual),
+      body: conteudoAtual,
     });
   });
 

@@ -6,6 +6,7 @@ import { EMPTY, Observable, Subscription, catchError, finalize, map, switchMap }
 import {
   ConteudoDocumento, Documento, DocumentosService, FormatoExportacao, TIPOS_DOCUMENTO,
 } from '../../core/services/documentos';
+import { PermissoesService } from '../../core/services/permissoes';
 import { ToastService } from '../../core/services/toast.service';
 import { Modal } from '../../shared/components/modal/modal';
 import { RefreshButton } from '../../shared/components/refresh-button/refresh-button';
@@ -32,6 +33,7 @@ export class DocumentoEditor {
   private readonly api = inject(DocumentosService);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
+  private readonly permissoes = inject(PermissoesService);
   private readonly rota = inject(ActivatedRoute);
   private readonly campoMarkdown = viewChild<ElementRef<HTMLTextAreaElement>>('campoMarkdown');
   private transicao?: TransicaoDocumentoCriado;
@@ -60,7 +62,12 @@ export class DocumentoEditor {
   readonly carregando = signal(!!this.id());
   readonly salvando = signal(false);
   readonly documentoConfirmado = signal(false);
-  readonly podeEditar = computed(() => !this.carregando() && (!this.id() || this.documentoConfirmado()));
+  readonly podeExportar = computed(() => this.permissoes.tem('secretaria.documentos.consultar'));
+  private readonly podeEditarSalvo = computed(() =>
+    this.podeExportar() && this.permissoes.tem('secretaria.documentos.editar'));
+  readonly podeEditar = computed(() => !this.carregando() && (this.id()
+    ? this.documentoConfirmado() && this.podeEditarSalvo()
+    : this.permissoes.tem('secretaria.documentos.criar')));
   readonly erro = signal('');
   readonly confirmacaoSaida = signal<((sair: boolean) => void) | null>(null);
   readonly trocaTipoPendente = signal<Pick<ConteudoDocumento, 'tipo' | 'markdown'> | null>(null);
@@ -122,9 +129,10 @@ export class DocumentoEditor {
         this.ultimaVersaoSalva.set(this.conteudoAtual());
         return this.api.obter(id).pipe(
           catchError((erro: unknown) => {
-            this.erro.set(erro instanceof HttpErrorResponse && erro.status === 404
-              ? 'Documento não encontrado.'
-              : 'Não foi possível carregar o documento.');
+            const status = erro instanceof HttpErrorResponse ? erro.status : undefined;
+            this.erro.set(status === 404 ? 'Documento não encontrado.'
+              : status === 403 ? 'Você não tem permissão para consultar este documento.'
+                : 'Não foi possível carregar o documento.');
             return EMPTY;
           }),
           finalize(() => this.carregando.set(false)),
@@ -397,8 +405,10 @@ export class DocumentoEditor {
 
         if (id) {
           this.atualizarFormatos(id);
-        } else {
+        } else if (this.podeEditarSalvo()) {
           this.abrirEdicao(salvo);
+        } else if (this.podeExportar()) {
+          this.atualizarFormatos(salvoId);
         }
       },
       error: (erro: unknown) => {

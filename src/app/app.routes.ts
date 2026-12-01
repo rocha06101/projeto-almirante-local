@@ -92,20 +92,23 @@ export const routes: Routes = [
         path: 'secretaria/documentos/novo',
         canActivate: [permissaoGuard],
         canDeactivate: [(editor: DocumentoEditor) => editor.podeSair()],
-        data: { permissao: 'secretaria.consultar' },
+        data: { permissao: 'secretaria.consultar', exige: ['secretaria.documentos.criar'] },
         loadComponent: () => import('./pages/secretaria/documento-editor').then(m => m.DocumentoEditor),
       },
       {
         path: 'secretaria/documentos/:id/editar',
         canActivate: [permissaoGuard],
         canDeactivate: [(editor: DocumentoEditor) => editor.podeSair()],
-        data: { permissao: 'secretaria.consultar' },
+        data: {
+          permissao: 'secretaria.consultar',
+          exige: ['secretaria.documentos.consultar', 'secretaria.documentos.editar'],
+        },
         loadComponent: () => import('./pages/secretaria/documento-editor').then(m => m.DocumentoEditor),
       },
       {
         path: 'secretaria/documentos/:id/visualizar',
         canActivate: [permissaoGuard],
-        data: { permissao: 'secretaria.consultar' },
+        data: { permissao: 'secretaria.consultar', exige: ['secretaria.documentos.consultar'] },
         loadComponent: () => import('./pages/secretaria/documento-leitura').then(m => m.DocumentoLeitura),
       },
       {

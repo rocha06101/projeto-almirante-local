@@ -6,6 +6,17 @@ import { measureOverflow, mockApi } from './support';
 const secretaria = 'secretaria.consultar';
 const admin = 'usuarios.consultar';
 const membros = 'membros.consultar';
+const consultarDocumentos = 'secretaria.documentos.consultar';
+const criarDocumentos = 'secretaria.documentos.criar';
+const editarDocumentos = 'secretaria.documentos.editar';
+const excluirDocumentos = 'secretaria.documentos.excluir';
+const permissoesAcervo = [secretaria, consultarDocumentos, criarDocumentos, editarDocumentos, excluirDocumentos];
+const metadadosDocumento = {
+  autor: { id: 'autor-1', nome: 'Érica Prado' },
+  criadoEmUtc: '2026-11-23T10:15:00Z',
+  atualizadoEmUtc: '2026-11-23T14:45:00Z',
+  formatosExportacao: ['pdf', 'md', 'docx'],
+};
 const permissoesEdicao = ['usuarios.editar', 'cargos.consultar'];
 const usuario = {
   id: '00000001-aaaa-bbbb-cccc-dddddddddddd',
@@ -270,9 +281,9 @@ test('grade mostra cinco usuários, mantém o cabeçalho fixo e pesquisa em toda
 });
 
 test('grade vazia de documentos tem uma pesquisa independente por título', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, [secretaria, consultarDocumentos, criarDocumentos]);
   await page.goto('/secretaria');
-  const documentos = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Título' }) });
+  const documentos = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Nome do documento' }) });
   const pesquisa = page.getByRole('searchbox', { name: 'Pesquisar documentos por título' });
   const criar = page.getByRole('button', { name: '+ Criar documento', exact: true });
   await expect(criar).toBeVisible();
@@ -503,9 +514,6 @@ for (const largura of [1366, 390]) {
   });
 }
 
-const consultarDocumentos = 'secretaria.documentos.consultar';
-const criarDocumentos = 'secretaria.documentos.criar';
-const editarDocumentos = 'secretaria.documentos.editar';
 const importacao = '**/api/Secretaria/Documentos/Importacao';
 const acervo = /\/api\/Secretaria\/Documentos(?:\?|$)/;
 const opcoesTipoDocumento = ['Selecione o tipo de documento', 'Ata', 'Autorização de saída', 'Ficha de cadastro'];
@@ -519,7 +527,7 @@ const amostra = (extensao: string) => ({
 });
 
 test('rodapé conta o Markdown bruto e mantém a numeração lateral ao editar', async ({ page, context }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   await page.goto('/secretaria/documentos/novo');
   const campo = page.getByLabel('Editor Markdown');
   const contador = contadorCaracteres(page);
@@ -605,7 +613,7 @@ for (const tipo of ['Ata', 'Ficha de cadastro', 'Autorização de saída']) {
 }
 
 test('modal sem modo abre modelo fixo e permite trocar enquanto está intacto', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   await page.goto('/secretaria');
   await botaoCriar(page).click();
   const modal = modalCriar(page);
@@ -632,7 +640,7 @@ test('modal sem modo abre modelo fixo e permite trocar enquanto está intacto', 
 });
 
 test('modal sem modo mantém o tipo personalizado e abre Markdown vazio', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   await page.goto('/secretaria');
   await botaoCriar(page).click();
   const modal = modalCriar(page);
@@ -645,7 +653,7 @@ test('modal sem modo mantém o tipo personalizado e abre Markdown vazio', async 
 });
 
 test('modo Usar como template ainda exige arquivo ao informar Ata', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   await page.goto('/secretaria');
   await botaoCriar(page).click();
   const modal = modalCriar(page);
@@ -658,16 +666,16 @@ test('modo Usar como template ainda exige arquivo ao informar Ata', async ({ pag
 });
 
 test('seleção no editor confirma a troca de modelo editado e permite salvar e reabrir', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const id = 'cadastro-234';
   const titulo = 'Cadastro da unidade';
-  let registro: { id: string; versao: string; titulo: string; tipo: string; markdown: string } | undefined;
+  let registro: { id: string; versao: string; titulo: string; tipo: string; conteudo: string } | undefined;
   await page.route(acervo, route => {
     if (route.request().method() === 'GET') {
       const items = registro ? [registro] : [];
       return route.fulfill({ json: { items, total: items.length } });
     }
-    registro = { ...route.request().postDataJSON(), id, versao: 'v1' };
+    registro = { ...metadadosDocumento, ...route.request().postDataJSON(), id, versao: 'v1' };
     return route.fulfill({ status: 201, json: { id, versao: 'v1' } });
   });
   await page.route(`**/api/Secretaria/Documentos/${id}`, route => route.fulfill({ json: registro }));
@@ -718,7 +726,7 @@ test('seleção no editor confirma a troca de modelo editado e permite salvar e 
   await page.getByRole('button', { name: 'Salvar documento' }).click();
   await expect(page).toHaveURL(`/secretaria/documentos/${id}/editar`);
   await expect(page.getByText('Alterações salvas', { exact: true })).toBeVisible();
-  expect(registro).toEqual({ id, versao: 'v1', titulo, tipo: 'Ficha de cadastro', markdown: revisado });
+  expect(registro).toEqual({ ...metadadosDocumento, id, versao: 'v1', titulo, tipo: 'Ficha de cadastro', conteudo: revisado });
   await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
   await page.getByRole('link', { name: 'Editar ' + titulo }).click();
   await expect(campo).toHaveValue(revisado);
@@ -726,9 +734,9 @@ test('seleção no editor confirma a troca de modelo editado e permite salvar e 
 });
 
 test('carregamento de Ata salva com Markdown vazio mantém o conteúdo vazio', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   await page.route('**/api/Secretaria/Documentos/ata-vazia', route => route.fulfill({
-    json: { id: 'ata-vazia', titulo: 'Ata vazia', tipo: 'Ata', markdown: '', versao: 'v1' },
+    json: { id: 'ata-vazia', titulo: 'Ata vazia', tipo: 'Ata', conteudo: '', versao: 'v1' },
   }));
   await page.goto('/secretaria/documentos/ata-vazia/editar');
   await expect(page.getByLabel('Tipo de documento')).toHaveValue('Ata');
@@ -771,7 +779,7 @@ for (const tema of ['light', 'dark']) {
 
   test(`grade vazia abre um único modal e respeita a recusa da API em ${tema}`, async ({ page }) => {
     await page.addInitScript(valor => localStorage.setItem('app-theme', valor), tema);
-    await preparar(page, [secretaria, consultarDocumentos]);
+    await preparar(page, [secretaria, consultarDocumentos, criarDocumentos]);
     const operacoes: string[] = [];
     await page.route(acervo, route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: { items: [], total: 0 } });
@@ -850,7 +858,7 @@ for (const formato of ['docx', 'xlsx', 'pdf']) {
     const tipo = 'Autorização de saída';
     const titulo = 'Novo título escrito';
     const markdown = '# Editável';
-    const registro = { id: 'doc-real', versao: 'rev-1', tipo, titulo, markdown };
+    let registro = { ...metadadosDocumento, id: 'doc-real', versao: 'rev-1', tipo, titulo, conteudo: markdown };
     const chamadas: string[] = [];
     let gravado = false;
     await page.route(acervo, route => {
@@ -859,7 +867,7 @@ for (const formato of ['docx', 'xlsx', 'pdf']) {
         return route.fulfill({ json: { items: gravado ? [registro] : [], total: Number(gravado) } });
       }
       chamadas.push('salvar');
-      expect(route.request().postDataJSON()).toEqual({ tipo, titulo, markdown });
+      expect(route.request().postDataJSON()).toEqual({ tipo, titulo, conteudo: markdown });
       expect(route.request().headers()['idempotency-key']).toBeTruthy();
       gravado = true;
       return route.fulfill({ status: 201, json: { id: registro.id, versao: registro.versao } });
@@ -875,9 +883,10 @@ for (const formato of ['docx', 'xlsx', 'pdf']) {
     await page.route('**/api/Secretaria/Documentos/doc-real', route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: registro });
       expect(route.request().method()).toBe('PUT');
-      expect(route.request().postDataJSON()).toEqual({ titulo, tipo, markdown: '# Revisado', versao: 'rev-1' });
+      expect(route.request().postDataJSON()).toEqual({ titulo, tipo, conteudo: '# Revisado', versao: 'rev-1' });
       edicoes++;
-      return route.fulfill({ json: { versao: 'rev-2' } });
+      registro = { ...registro, conteudo: '# Revisado', versao: 'rev-2' };
+      return route.fulfill({ json: { versao: registro.versao } });
     });
 
     await page.goto('/secretaria');
@@ -928,7 +937,7 @@ for (const formato of ['docx', 'xlsx', 'pdf']) {
   });
 
   test(`abre ${formato} como template e grava somente no primeiro Salvar`, async ({ page }) => {
-    await preparar(page, [secretaria, criarDocumentos]);
+    await preparar(page, permissoesAcervo);
     const estrutura = '# Ata\n\nData: {{data}}';
     const tipo = formato === 'pdf' ? 'Ata' : 'Modelo de reunião regional';
     let gravacoes = 0;
@@ -939,7 +948,7 @@ for (const formato of ['docx', 'xlsx', 'pdf']) {
     await page.route(acervo, route => {
       if (route.request().method() === 'GET') return route.fallback();
       gravacoes++;
-      expect(route.request().postDataJSON()).toEqual({ titulo: 'Ata nova', tipo, markdown: estrutura });
+      expect(route.request().postDataJSON()).toEqual({ titulo: 'Ata nova', tipo, conteudo: estrutura });
       return route.fulfill({ status: 201, json: { id: 'novo', versao: 'rev-1' } });
     });
     await page.goto('/secretaria');
@@ -1017,7 +1026,7 @@ test('preserva a chave, o conteúdo e o título após perda da resposta e bloque
   await preparar(page, [secretaria, consultarDocumentos, criarDocumentos]);
   const primeiraGravacao = Promise.withResolvers<void>();
   const liberarErro = Promise.withResolvers<void>();
-  const registros = new Map<string, { id: string; versao: string; titulo: string }>();
+  const registros = new Map<string, object>();
   let conversoes = 0;
   let gravacoes = 0;
   await page.route(importacao, route => {
@@ -1029,8 +1038,9 @@ test('preserva a chave, o conteúdo e o título após perda da resposta e bloque
       return route.fulfill({ json: { items: [...registros.values()], total: registros.size } });
     }
     const chave = route.request().headers()['idempotency-key'];
-    const { titulo } = route.request().postDataJSON();
-    if (!registros.has(chave)) registros.set(chave, { id: `doc-${registros.size}`, versao: '1', titulo });
+    if (!registros.has(chave)) registros.set(chave, {
+      ...metadadosDocumento, ...route.request().postDataJSON(), id: `doc-${registros.size}`, versao: '1',
+    });
     gravacoes++;
     if (gravacoes === 1) {
       primeiraGravacao.resolve();
@@ -1266,13 +1276,13 @@ for (const modo of ['documento', 'template'] as const) {
 }
 
 test('editor vazio leva o rascunho digitado durante POST e PUT e atualiza a grade', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const inicio = Promise.withResolvers<void>();
   const gravar = Promise.withResolvers<void>();
   const inicioEdicao = Promise.withResolvers<void>();
   const gravarEdicao = Promise.withResolvers<void>();
   const id = 'ata-234';
-  let registro = { id, titulo: '', tipo: '', markdown: '', versao: 'v1', formatosExportacao: ['pdf', 'md', 'docx'] };
+  let registro = { ...metadadosDocumento, id, titulo: '', tipo: '', conteudo: '', versao: 'v1', formatosExportacao: ['pdf', 'md', 'docx'] };
   let posts = 0;
   let puts = 0;
   await page.route(acervo, async route => {
@@ -1282,7 +1292,7 @@ test('editor vazio leva o rascunho digitado durante POST e PUT e atualiza a grad
     }
     posts++;
     expect(req.headers()['idempotency-key']).toBeTruthy();
-    expect(req.postDataJSON()).toEqual({ titulo: 'Ata da reunião', tipo: 'Ata', markdown: '# Enviado' });
+    expect(req.postDataJSON()).toEqual({ titulo: 'Ata da reunião', tipo: 'Ata', conteudo: '# Enviado' });
     registro = { ...registro, ...req.postDataJSON() };
     inicio.resolve();
     await gravar.promise;
@@ -1292,7 +1302,7 @@ test('editor vazio leva o rascunho digitado durante POST e PUT e atualiza a grad
     if (route.request().method() === 'GET') return route.fulfill({ json: registro });
     expect(route.request().method()).toBe('PUT');
     expect(route.request().postDataJSON()).toEqual({
-      titulo: 'Ata revisada', tipo: 'Ata', markdown: puts === 0 ? '# Depois do envio' : '# Durante o PUT',
+      titulo: 'Ata revisada', tipo: 'Ata', conteudo: puts === 0 ? '# Depois do envio' : '# Durante o PUT',
       versao: puts === 0 ? 'v1' : 'v2',
     });
     puts++;
@@ -1394,7 +1404,7 @@ test('editor vazio leva o rascunho digitado durante POST e PUT e atualiza a grad
 });
 
 test('editor novo mantém o rascunho após falha de rede e conflito no POST', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const chaves: string[] = [];
   await page.route(acervo, route => {
     if (route.request().method() === 'GET') return route.fallback();
@@ -1436,8 +1446,8 @@ const markdownAta = [
   '', ...tabelaLarga, '', '<iframe title="Elemento fora da lista permitida"></iframe>',
   '', ...Array.from({ length: 50 }, (_, i) => 'Linha ' + (i + 1)),
 ].join('\n');
-const ata234 = { id: 'ata', titulo: 'Ata da reunião', tipo: 'Ata', markdown: markdownAta, versao: 'v1', formatosExportacao: ['pdf', 'md', 'docx'] };
-const planilha234 = { id: 'planilha', titulo: 'Lista de presença', tipo: 'Planilha', markdown: '| A | B |\n|---|---|\n| 1 | 2 |', versao: 'v1', formatosExportacao: ['pdf', 'md', 'xlsx'] };
+const ata234 = { ...metadadosDocumento, id: 'ata', titulo: 'Ata da reunião', tipo: 'Ata', conteudo: markdownAta, versao: 'v1', formatosExportacao: ['pdf', 'md', 'docx'] };
+const planilha234 = { ...metadadosDocumento, id: 'planilha', titulo: 'Lista de presença', tipo: 'Planilha', conteudo: '| A | B |\n|---|---|\n| 1 | 2 |', versao: 'v1', formatosExportacao: ['pdf', 'md', 'xlsx'] };
 
 for (const [tema, caminho, fundoAviso] of [
   ['light', 'novo', 'rgb(254, 243, 199)'],
@@ -1446,7 +1456,7 @@ for (const [tema, caminho, fundoAviso] of [
   test(`editor confirma a saída com rascunho em ${caminho} no tema ${tema}`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 800 });
     await page.addInitScript(valor => localStorage.setItem('app-theme', valor), tema);
-    await preparar(page, [secretaria, 'dashboard.consultar']);
+    await preparar(page, [...permissoesAcervo, 'dashboard.consultar']);
     await page.route('**/api/Secretaria/Documentos/ata', route => route.fulfill({ json: ata234 }));
     const rota = `/secretaria/documentos/${caminho}`;
     await page.goto(rota);
@@ -1529,7 +1539,7 @@ async function verificarEscritaBloqueada(page: Page) {
 }
 
 test('editor bloqueia a escrita até receber o detalhe do documento', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const inicio = Promise.withResolvers<void>();
   const liberar = Promise.withResolvers<void>();
   await page.route('**/api/Secretaria/Documentos/ata', async route => {
@@ -1554,7 +1564,7 @@ test('editor bloqueia a escrita até receber o detalhe do documento', async ({ p
   const markdown = page.getByLabel('Editor Markdown');
   await expect(titulo).toHaveValue(ata234.titulo);
   await expect(tipo).toHaveValue(ata234.tipo);
-  await expect(markdown).toHaveValue(ata234.markdown);
+  await expect(markdown).toHaveValue(ata234.conteudo);
   await titulo.fill('Ata revisada');
   await tipo.selectOption('Ficha de cadastro');
   await confirmacaoTipo(page).getByRole('button', { name: 'Substituir conteúdo' }).click();
@@ -1565,11 +1575,12 @@ test('editor bloqueia a escrita até receber o detalhe do documento', async ({ p
 });
 
 for (const [status, mensagem] of [
+  [403, 'Você não tem permissão para consultar este documento.'],
   [404, 'Documento não encontrado.'],
   [500, 'Não foi possível carregar o documento.'],
 ] as const) {
   test(`editor bloqueia escrita e gravação após GET ${status}`, async ({ page }) => {
-    await preparar(page, [secretaria]);
+    await preparar(page, permissoesAcervo);
     const gravacoes: string[] = [];
     page.on('request', request => {
       if (/^\/api\/Secretaria\/Documentos(\/|$)/.test(new URL(request.url()).pathname)
@@ -1593,7 +1604,7 @@ for (const [status, mensagem] of [
 }
 
 test('editor mantém o título literal e o tipo antigo ao salvar um documento existente', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const titulo = 'Novo documento';
   const tipo = '  Relatório histórico  ';
   const documento = { ...ata234, titulo, tipo };
@@ -1610,22 +1621,22 @@ test('editor mantém o título literal e o tipo antigo ao salvar um documento ex
 
   const gravacao = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/Documentos/ata'));
   await page.getByRole('button', { name: 'Salvar documento' }).click();
-  expect((await gravacao).postDataJSON()).toEqual({ titulo, tipo, markdown: documento.markdown, versao: 'v1' });
+  expect((await gravacao).postDataJSON()).toEqual({ titulo, tipo, conteudo: documento.conteudo, versao: 'v1' });
   await expect(page.getByText('Documento salvo.', { exact: true })).toBeVisible();
   await expect(seletor).toHaveValue(tipo);
 });
 
 test('editor recarrega a versão atual ao voltar ao ID criado na mesma rota', async ({ page }) => {
-  await preparar(page, [secretaria]);
-  let ata = { ...ata234, markdown: '# Criação' };
-  const revisao = { titulo: 'Ata atualizada', tipo: 'Autorização de saída', markdown: '# Revisão salva' };
+  await preparar(page, permissoesAcervo);
+  let ata = { ...ata234, conteudo: '# Criação' };
+  const revisao = { titulo: 'Ata atualizada', tipo: 'Autorização de saída', conteudo: '# Revisão salva' };
   const revisaoFinal = '# Revisão final';
-  const gravacoes: { id: string; versao: string; titulo: string; tipo: string; markdown: string }[] = [];
+  const gravacoes: { id: string; versao: string; titulo: string; tipo: string; conteudo: string }[] = [];
   await page.route(acervo, route => {
     const req = route.request();
     if (req.method() === 'GET') return route.fallback();
     expect(req.method()).toBe('POST');
-    expect(req.postDataJSON()).toEqual({ titulo: ata.titulo, tipo: ata.tipo, markdown: ata.markdown });
+    expect(req.postDataJSON()).toEqual({ titulo: ata.titulo, tipo: ata.tipo, conteudo: ata.conteudo });
     return route.fulfill({ status: 201, json: { id: ata.id, versao: ata.versao } });
   });
   await page.route('**/api/Secretaria/Documentos/ata', route => {
@@ -1647,7 +1658,7 @@ test('editor recarrega a versão atual ao voltar ao ID criado na mesma rota', as
   const salvo = page.getByText('Alterações salvas', { exact: true });
   await titulo.fill(ata.titulo);
   await tipo.selectOption(ata.tipo);
-  await markdown.fill(ata.markdown);
+  await markdown.fill(ata.conteudo);
   await salvar.click();
   await expect(page).toHaveURL(/\/ata\/editar$/);
   await expect(confirmacaoSaida(page)).toBeHidden();
@@ -1657,7 +1668,7 @@ test('editor recarrega a versão atual ao voltar ao ID criado na mesma rota', as
   await titulo.fill(revisao.titulo);
   await tipo.selectOption(revisao.tipo);
   await confirmacaoTipo(page).getByRole('button', { name: 'Substituir conteúdo' }).click();
-  await markdown.fill(revisao.markdown);
+  await markdown.fill(revisao.conteudo);
   await salvar.click();
   await expect(salvo).toBeVisible();
   expect(gravacoes).toEqual([{ id: ata.id, versao: 'v1', ...revisao }]);
@@ -1675,17 +1686,17 @@ test('editor recarrega a versão atual ao voltar ao ID criado na mesma rota', as
     expect(await editor.evaluate(el => el.isConnected)).toBe(true);
   };
   await abrirEdicao(planilha234.id);
-  await expect(markdown).toHaveValue(planilha234.markdown);
+  await expect(markdown).toHaveValue(planilha234.conteudo);
   await expect(tipo).toHaveValue(planilha234.tipo);
   await abrirEdicao(ata.id);
-  await expect(markdown).toHaveValue(revisao.markdown);
+  await expect(markdown).toHaveValue(revisao.conteudo);
   await expect(titulo).toHaveValue(revisao.titulo);
   await expect(tipo).toHaveValue(revisao.tipo);
 
   await markdown.fill(revisaoFinal);
   await salvar.click();
   await expect(salvo).toBeVisible();
-  expect(gravacoes[1]).toEqual({ ...revisao, id: ata.id, versao: 'v2', markdown: revisaoFinal });
+  expect(gravacoes[1]).toEqual({ ...revisao, id: ata.id, versao: 'v2', conteudo: revisaoFinal });
   await expect(confirmacaoSaida(page)).toBeHidden();
 });
 
@@ -1693,7 +1704,7 @@ for (const [tema, largura] of [['light', 1366], ['dark', 390]] as const) {
   test(`prévia e leitura compartilham o Markdown em ${tema}, ${largura}px`, async ({ page }) => {
     await page.setViewportSize({ width: largura, height: 800 });
     await page.addInitScript(valor => localStorage.setItem('app-theme', valor), tema);
-    await preparar(page, [secretaria]);
+    await preparar(page, permissoesAcervo);
     await page.route(acervo, route => route.fulfill({ json: { items: [ata234], total: 1 } }));
     await page.route('**/api/Secretaria/Documentos/ata', route => route.fulfill({ json: ata234 }));
     await page.goto('/secretaria/documentos/ata/visualizar');
@@ -1767,52 +1778,177 @@ for (const [tema, largura] of [['light', 1366], ['dark', 390]] as const) {
 }
 
 test('grade exporta com os formatos da API e rejeita resposta sem arquivo válido', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, [secretaria, consultarDocumentos]);
   await page.route(acervo, route => route.fulfill({ json: { items: [ata234, planilha234], total: 2 } }));
   const requisicoes: string[] = [];
+  let falhaTabular: 'html' | 'vazio' | 'rede' | '4xx' | '5xx' = 'html';
   await page.route(/\/api\/Secretaria\/Documentos\/(ata|planilha)\/exportar\?/, route => {
     const url = new URL(route.request().url());
     requisicoes.push(url.pathname + url.search);
     expect(route.request().headers()['authorization']).toBe('Bearer token-de-teste');
-    return url.pathname.endsWith('/ata/exportar')
-      ? route.fulfill({ contentType: 'text/markdown; charset=utf-8', body: markdownAta, headers: {
+    if (url.pathname.endsWith('/ata/exportar')) {
+      return route.fulfill({ contentType: 'text/markdown; charset=utf-8', body: markdownAta, headers: {
         'Content-Disposition': "attachment; filename=Reuniao.md; filename*=UTF-8''Reuni%C3%A3o.md",
-      } })
-      : route.fulfill({ contentType: 'text/html', body: '<html>Resposta inválida</html>' });
+      } });
+    }
+    if (falhaTabular === 'rede') return route.abort('failed');
+    if (falhaTabular === '4xx') return route.fulfill({ status: 422, json: { title: 'Formato recusado' } });
+    if (falhaTabular === '5xx') return route.fulfill({ status: 503, json: { title: 'Falha temporária' } });
+    return route.fulfill(falhaTabular === 'vazio'
+      ? { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: '' }
+      : { contentType: 'text/html', body: '<html>Resposta inválida</html>' });
   });
   await page.goto('/secretaria');
-  const exportarAta = page.getByRole('button', { name: 'Exportar ' + ata234.titulo });
+  const exportarAta = page.getByRole('button', { name: 'Baixar ' + ata234.titulo });
   const dialogo = page.getByRole('dialog', { name: 'Exportar documento' });
+  let downloads = 0;
+  page.on('download', () => downloads++);
   await exportarAta.press('Enter');
   await expect(dialogo.getByRole('button', { name: 'DOCX' })).toBeVisible();
   await expect(dialogo.getByRole('button', { name: 'XLSX' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(exportarAta).toBeFocused();
   expect(requisicoes).toEqual([]);
+  expect(downloads).toBe(0);
   await exportarAta.click();
   const download = page.waitForEvent('download');
   await dialogo.getByRole('button', { name: 'MD', exact: true }).press('Enter');
   const arquivo = await download;
+  expect(downloads).toBe(1);
   expect(arquivo.suggestedFilename()).toBe('Reunião.md');
   expect(await readFile(await arquivo.path(), 'utf8')).toBe(markdownAta);
   await expect(dialogo).toHaveCount(0);
   await expect(exportarAta).toBeFocused();
 
-  await page.getByRole('button', { name: 'Exportar ' + planilha234.titulo }).click();
+  await page.getByRole('button', { name: 'Baixar ' + planilha234.titulo }).click();
   await expect(dialogo.getByRole('button', { name: 'DOCX' })).toHaveCount(0);
   const downloadsInvalidos: string[] = [];
   page.on('download', arquivo => downloadsInvalidos.push(arquivo.suggestedFilename()));
-  await dialogo.getByRole('button', { name: 'XLSX' }).click();
-  await expect(dialogo.getByRole('alert')).toContainText('Não foi possível baixar o documento');
+  const exportarXlsx = dialogo.getByRole('button', { name: 'XLSX' });
+  for (const falha of ['html', 'vazio', '4xx', '5xx', 'rede'] as const) {
+    falhaTabular = falha;
+    const terminou = falha === 'rede'
+      ? page.waitForEvent('requestfailed', request => request.url().includes('/planilha/exportar'))
+      : page.waitForResponse(response => response.url().includes('/planilha/exportar'));
+    await exportarXlsx.click();
+    await terminou;
+    await expect(dialogo.getByRole('alert')).toContainText('Não foi possível baixar o documento');
+  }
   expect(downloadsInvalidos).toEqual([]);
   expect(requisicoes).toEqual([
     '/api/Secretaria/Documentos/ata/exportar?formato=md',
-    '/api/Secretaria/Documentos/planilha/exportar?formato=xlsx',
+    ...Array(5).fill('/api/Secretaria/Documentos/planilha/exportar?formato=xlsx'),
   ]);
 });
 
+test('edição atualiza os formatos da grade e exporta o conteúdo mais recente pela linha', async ({ page }) => {
+  await preparar(page, permissoesAcervo);
+  const conteudoAtual = '| Participante | Presença |\n|---|---|\n| Érica Prado | Sim |';
+  let documento = { ...ata234 };
+  const requisicoesExportacao: string[] = [];
+  await page.route(acervo, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [documento], total: 1 } })
+    : route.fallback());
+  await page.route('**/api/Secretaria/Documentos/ata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: documento });
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({
+      titulo: documento.titulo, tipo: documento.tipo, conteudo: conteudoAtual, versao: 'v1',
+    });
+    documento = { ...documento, conteudo: conteudoAtual, versao: 'v2', formatosExportacao: ['pdf', 'md', 'xlsx'] };
+    return route.fulfill({ json: { versao: documento.versao } });
+  });
+  await page.route('**/api/Secretaria/Documentos/ata/exportar?*', route => {
+    requisicoesExportacao.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
+    return route.fulfill({
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      body: conteudoAtual,
+    });
+  });
+
+  await page.goto('/secretaria');
+  await page.getByRole('link', { name: 'Editar ' + ata234.titulo }).click();
+  await page.getByLabel('Editor Markdown').fill(conteudoAtual);
+  await page.getByRole('button', { name: 'Salvar documento' }).click();
+  await expect(page.getByText('Documento salvo.', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+
+  const baixar = page.getByRole('button', { name: 'Baixar ' + ata234.titulo });
+  await baixar.click();
+  const dialogo = page.getByRole('dialog', { name: 'Exportar documento' });
+  await expect(dialogo.getByRole('button', { name: 'XLSX', exact: true })).toBeVisible();
+  await expect(dialogo.getByRole('button', { name: 'DOCX', exact: true })).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await dialogo.getByRole('button', { name: 'XLSX', exact: true }).click();
+  const arquivo = await download;
+  expect(await readFile(await arquivo.path(), 'utf8')).toBe(conteudoAtual);
+  expect(requisicoesExportacao).toEqual(['/api/Secretaria/Documentos/ata/exportar?formato=xlsx']);
+});
+
+test('grade escura em 360px mantém ações acessíveis por teclado e rolagem na tabela', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('app-theme', 'dark'));
+  await preparar(page, permissoesAcervo);
+  await page.route(acervo, route => route.fulfill({ json: { items: [ata234], total: 1 } }));
+  await page.route('**/api/Secretaria/Documentos/ata', route => route.fulfill({ json: ata234 }));
+  const exportacoes: string[] = [];
+  await page.route('**/api/Secretaria/Documentos/ata/exportar?*', route => {
+    exportacoes.push(route.request().url());
+    return route.fulfill({ contentType: 'application/pdf', body: 'PDF' });
+  });
+
+  await page.goto('/secretaria');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const painel = painelDocumentos(page);
+  const linha = painel.getByRole('row').filter({ hasText: ata234.titulo });
+  const baixar = linha.getByRole('button', { name: 'Baixar ' + ata234.titulo });
+  const visualizar = linha.getByRole('link', { name: 'Visualizar ' + ata234.titulo });
+  const editar = linha.getByRole('link', { name: 'Editar ' + ata234.titulo });
+  const excluir = linha.getByRole('button', { name: 'Excluir ' + ata234.titulo });
+  const areaTabela = painel.locator('.table-scroll');
+  await expect(areaTabela).toBeVisible();
+  expect(await areaTabela.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect((await measureOverflow(page)).documentOverflow).toBe(0);
+  expect(await linha.locator('button, a').evaluateAll(alvos => alvos.every(alvo => {
+    const caixa = alvo.getBoundingClientRect();
+    return caixa.width >= 44 && caixa.height >= 44;
+  }))).toBe(true);
+
+  await baixar.focus();
+  await page.keyboard.press('Tab');
+  await expect(visualizar).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(editar).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(excluir).toBeFocused();
+  await expect(excluir).toHaveCSS('outline-style', 'solid');
+  await expect(excluir).toHaveCSS('outline-width', '2px');
+
+  await baixar.press('Enter');
+  const dialogoExportacao = page.getByRole('dialog', { name: 'Exportar documento' });
+  await expect(dialogoExportacao).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(baixar).toBeFocused();
+  expect(exportacoes).toEqual([]);
+
+  await visualizar.press('Space');
+  await expect(page).toHaveURL(/\/ata\/visualizar$/);
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+  const editarAtualizado = page.getByRole('link', { name: 'Editar ' + ata234.titulo });
+  await editarAtualizado.press('Enter');
+  await expect(page).toHaveURL(/\/ata\/editar$/);
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+  const excluirAtualizado = page.getByRole('button', { name: 'Excluir ' + ata234.titulo });
+  await excluirAtualizado.press('Space');
+  const dialogoExclusao = page.getByRole('dialog', { name: 'Excluir documento' });
+  await expect(dialogoExclusao).toContainText(ata234.titulo);
+  await dialogoExclusao.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(excluirAtualizado).toBeFocused();
+  expect(exportacoes).toEqual([]);
+});
+
 test('leitura mostra 404 e o guard bloqueia acesso direto sem permissão da Secretaria', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, [secretaria, consultarDocumentos]);
   let consultas = 0;
   await page.route('**/api/Secretaria/Documentos/removido', route => {
     consultas++;
@@ -1830,14 +1966,14 @@ test('leitura mostra 404 e o guard bloqueia acesso direto sem permissão da Secr
 });
 
 test('conflito no PUT preserva a versão e o rascunho da edição', async ({ page }) => {
-  await preparar(page, [secretaria]);
+  await preparar(page, permissoesAcervo);
   const versoes: string[] = [];
   await page.route('**/api/Secretaria/Documentos/ata', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: ata234 });
     expect(route.request().method()).toBe('PUT');
     const corpo = route.request().postDataJSON();
     versoes.push(corpo.versao);
-    expect(corpo.markdown).toBe('# Rascunho em edição');
+    expect(corpo.conteudo).toBe('# Rascunho em edição');
     return route.fulfill({ status: 409 });
   });
   await page.goto('/secretaria/documentos/ata/editar');
@@ -1852,4 +1988,244 @@ test('conflito no PUT preserva a versão e o rascunho da edição', async ({ pag
     await expect(markdown).toBeEditable();
   }
   expect(versoes).toEqual(['v1', 'v1']);
+});
+
+const painelDocumentos = (page: Page) => page.getByRole('region', { name: 'Documentos', exact: true }).first();
+const buscaAcervo = (page: Page) => page.getByRole('searchbox', { name: 'Pesquisar documentos por título' });
+const registroAcervo = (indice: number) => ({
+  ...metadadosDocumento, id: 'doc-' + indice, versao: 'v' + indice,
+  tipo: 'Memória da diretoria', titulo: 'Ata da reunião da diretoria ' + indice,
+});
+
+test('grade consulta uma página, preserva a ordem e pesquisa títulos fora da página aberta', async ({ page }) => {
+  await preparar(page, permissoesAcervo);
+  const titulo = 'Ata da reunião da diretoria 23/11/2026';
+  const reg = { ...registroAcervo(21), titulo };
+  const itens = [...Array.from({ length: 20 }, (_, i) => registroAcervo(20 - i)), reg];
+  const consultas: Array<{ page: number; pageSize: number; busca: string | null }> = [];
+  const iniciouBuscaAntiga = Promise.withResolvers<void>();
+  const liberarBuscaAntiga = Promise.withResolvers<void>();
+  const respondeuBuscaAntiga = Promise.withResolvers<void>();
+  await page.route(acervo, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const consulta = { page: Number(params.get('page')), pageSize: Number(params.get('pageSize')), busca: params.get('busca') };
+    consultas.push(consulta);
+    if (consulta.busca === 'resposta antiga') {
+      iniciouBuscaAntiga.resolve();
+      await liberarBuscaAntiga.promise;
+      await route.fulfill({ json: { items: [registroAcervo(500)], total: 1 } }).catch(() => {});
+      respondeuBuscaAntiga.resolve();
+      return;
+    }
+    const filtrados = consulta.busca ? itens.filter(item => item.titulo.includes(consulta.busca!)) : itens;
+    const inicio = (consulta.page - 1) * consulta.pageSize;
+    await route.fulfill({ json: { items: filtrados.slice(inicio, inicio + consulta.pageSize), total: filtrados.length } });
+  });
+
+  await page.goto('/secretaria');
+  const painel = painelDocumentos(page);
+  const grade = painel.getByRole('table');
+  const paginacao = painel.getByRole('navigation', { name: 'Paginação de documentos' });
+  await expect(grade.getByRole('columnheader')).toHaveText([
+    'Nome do documento', 'Tipo', 'Data de criação', 'Última atualização', 'Autor', 'Ações',
+  ]);
+  await expect(grade.getByRole('rowheader').first()).toHaveText(itens[0].titulo);
+  await expect(grade.getByText(titulo)).toHaveCount(0);
+  await expect(painel.getByText('21 documentos')).toBeVisible();
+  expect(consultas).toEqual([{ page: 1, pageSize: 20, busca: null }]);
+
+  const proxima = paginacao.getByRole('button', { name: 'Próxima' });
+  await proxima.click();
+  await expect(grade.getByRole('rowheader')).toHaveText([titulo]);
+  await expect(proxima).toBeFocused();
+  await expect(paginacao).toContainText('Página 2 de 2');
+  expect(consultas.at(-1)).toEqual({ page: 2, pageSize: 20, busca: null });
+
+  await buscaAcervo(page).fill('resposta antiga');
+  await iniciouBuscaAntiga.promise;
+  await expect(painel.getByRole('region', { name: 'Documentos' })).toHaveAttribute('aria-busy', 'true');
+  await expect(grade.getByRole('rowheader')).toHaveText(titulo);
+  await expect(grade).toHaveCSS('opacity', '0.65');
+  await buscaAcervo(page).fill('diretoria 23/11');
+  await expect(grade.getByRole('rowheader')).toHaveText(titulo);
+  liberarBuscaAntiga.resolve();
+  await respondeuBuscaAntiga.promise;
+  await expect(grade.getByRole('rowheader')).toHaveText(titulo);
+  expect((await grade.getByRole('cell').allTextContents()).map(texto => texto.trim())).toEqual([
+    reg.tipo, '23/11/2026, 07:15', '23/11/2026, 11:45', reg.autor.nome, '',
+  ]);
+  await expect(painel.getByText('1 documento', { exact: true })).toBeVisible();
+  await expect(paginacao).toHaveCount(0);
+  expect(consultas.at(-1)).toEqual({ page: 1, pageSize: 20, busca: 'diretoria 23/11' });
+  await buscaAcervo(page).clear();
+  await expect(paginacao).toContainText('Página 1 de 2');
+  expect(consultas.at(-1)).toEqual({ page: 1, pageSize: 20, busca: null });
+});
+
+test('erro na consulta de documentos permite tentar novamente sem afetar os usuários', async ({ page }) => {
+  await preparar(page, [secretaria, consultarDocumentos, admin]);
+  let chamadas = 0;
+  await page.route(acervo, route => ++chamadas === 1
+    ? route.fulfill({ status: 500 })
+    : route.fulfill({ json: { items: [], total: 0 } }));
+  await page.goto('/secretaria');
+  const painel = painelDocumentos(page);
+  await expect(painel.getByRole('alert')).toHaveText('Não foi possível atualizar o acervo.');
+  await painel.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(painel.getByText('Nenhum documento cadastrado.')).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Pesquisar usuários por nome ou perfil' })).toBeVisible();
+});
+
+test('exclusão no celular confirma a linha certa e volta à última página válida', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('app-theme', 'dark'));
+  await preparar(page, permissoesAcervo);
+  const alvo = registroAcervo(21);
+  const registros = Array.from({ length: 21 }, (_, i) => registroAcervo(i + 1));
+  const paginacao = page.getByRole('navigation', { name: 'Paginação de documentos' });
+  const consultas: number[] = [];
+  const exclusoes: Array<{ id: string; corpo: unknown }> = [];
+  const liberarExclusao = Promise.withResolvers<void>();
+  await page.route(acervo, route => {
+    const params = new URL(route.request().url()).searchParams;
+    const pagina = Number(params.get('page'));
+    const tamanho = Number(params.get('pageSize'));
+    consultas.push(pagina);
+    return route.fulfill({ json: { items: registros.slice((pagina - 1) * tamanho, pagina * tamanho), total: registros.length } });
+  });
+  await page.route('**/api/Secretaria/Documentos/doc-*', async route => {
+    expect(route.request().method()).toBe('DELETE');
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    exclusoes.push({ id, corpo: route.request().postDataJSON() });
+    await liberarExclusao.promise;
+    registros.splice(registros.findIndex(item => item.id === id), 1);
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/secretaria');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await paginacao.getByRole('button', { name: 'Próxima' }).click();
+  const painel = painelDocumentos(page);
+  const row = painel.getByRole('row').filter({ hasText: alvo.titulo });
+  await expect(row.locator('button, a')).toHaveCount(4);
+  const botoes = await row.locator('button, a').evaluateAll(controles => controles.map(el => ({
+    rotulo: el.getAttribute('aria-label'), largura: el.getBoundingClientRect().width, altura: el.getBoundingClientRect().height,
+  })));
+  expect(botoes.map(botao => botao.rotulo)).toEqual(['Baixar', 'Visualizar', 'Editar', 'Excluir'].map(acao => acao + ' ' + alvo.titulo));
+  expect(botoes.every(botao => botao.largura >= 44 && botao.altura >= 44)).toBe(true);
+  expect((await measureOverflow(page)).documentOverflow).toBe(0);
+  const lixeira = row.getByRole('button', { name: 'Excluir ' + alvo.titulo });
+  const modal = page.getByRole('dialog', { name: 'Excluir documento' });
+  const confirmar = modal.getByRole('button', { name: 'Confirmar exclusão' });
+  await lixeira.press('Enter');
+  await expect(modal).toContainText(alvo.titulo);
+  await expect(modal.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(lixeira).toBeFocused();
+  await expect(painel.getByText('21 documentos')).toBeVisible();
+  expect(exclusoes).toEqual([]);
+
+  await lixeira.press('Enter');
+  await expect(confirmar).toBeDisabled();
+  await modal.getByLabel('Justificativa').fill('  ');
+  await expect(confirmar).toBeDisabled();
+  await modal.getByLabel('Justificativa').fill('  Versão duplicada  ');
+  await confirmar.press('Enter');
+  await expect(modal.getByRole('status')).toHaveText('Excluindo documento…');
+  await expect(confirmar).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeVisible();
+  await modal.locator('form').evaluate(el => el.dispatchEvent(new Event('submit', { cancelable: true })));
+  expect(exclusoes).toEqual([{ id: alvo.id, corpo: { justificativa: 'Versão duplicada', versao: alvo.versao } }]);
+  liberarExclusao.resolve();
+  await expect(modal).toHaveCount(0);
+  await expect(painel.getByText('20 documentos')).toBeVisible();
+  expect(consultas).toEqual([1, 2, 2, 1]);
+  await expect(paginacao).toHaveCount(0);
+  await expect(buscaAcervo(page)).toBeFocused();
+  await page.reload();
+  await expect(painel.getByText('20 documentos')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+for (const resultado of [409, 404, 'rede'] as const) {
+  test(`exclusão reconcilia o acervo após ${resultado}`, async ({ page }) => {
+    await preparar(page, permissoesAcervo);
+    const dados = registroAcervo(2);
+    let registro: typeof dados | null = dados;
+    let consultas = 0;
+    const versoes: string[] = [];
+    await page.route(acervo, route => {
+      consultas++;
+      return route.fulfill({ json: { items: registro ? [registro] : [], total: Number(!!registro) } });
+    });
+    await page.route('**/api/Secretaria/Documentos/' + dados.id, route => {
+      expect(route.request().method()).toBe('DELETE');
+      versoes.push(route.request().postDataJSON().versao);
+      if (versoes.length === 1 && resultado === 409) {
+        registro = { ...dados, versao: 'versao-atual' };
+        return route.fulfill({ status: 409 });
+      }
+      registro = null;
+      if (resultado === 'rede') return route.abort('failed');
+      return route.fulfill({ status: versoes.length === 1 ? 404 : 204 });
+    });
+
+    await page.goto('/secretaria');
+    const lixeira = page.getByRole('button', { name: 'Excluir ' + dados.titulo });
+    const modal = page.getByRole('dialog', { name: 'Excluir documento' });
+    const justificar = async () => {
+      await lixeira.click();
+      await modal.getByLabel('Justificativa').fill('Documento substituído');
+      await modal.getByRole('button', { name: 'Confirmar exclusão' }).click();
+    };
+    await justificar();
+
+    if (resultado === 409) {
+      await expect(page.getByText('O documento mudou.', { exact: false })).toBeVisible();
+      await expect(modal).toHaveCount(0);
+      await expect(lixeira).toBeVisible();
+      expect(versoes).toEqual([dados.versao]);
+      await justificar();
+      expect(versoes).toEqual([dados.versao, 'versao-atual']);
+    } else if (resultado === 404) {
+      await expect(page.getByText('O documento já não está disponível.')).toBeVisible();
+      await expect(page.getByText('Documento excluído.', { exact: true })).toHaveCount(0);
+    } else {
+      await expect(modal.getByRole('alert')).toContainText('Não foi possível confirmar a exclusão');
+      await expect(modal.getByRole('button', { name: 'Confirmar exclusão' })).toHaveCount(0);
+      expect(consultas).toBe(1);
+      await modal.getByRole('button', { name: 'Consultar estado' }).click();
+      await expect(page.getByText('Documento excluído.', { exact: true })).toHaveCount(0);
+    }
+    await expect(painelDocumentos(page).getByText('Nenhum documento cadastrado.')).toBeVisible();
+    expect(consultas).toBe(resultado === 409 ? 3 : 2);
+  });
+}
+
+test('perfil somente leitura abre e baixa documentos, com gravação bloqueada também por URL direta', async ({ page }) => {
+  await preparar(page, [secretaria, consultarDocumentos]);
+  await page.route(acervo, route => route.fulfill({ json: { items: [ata234], total: 1 } }));
+  const acesso = { detalhe: 0 };
+  await page.route('**/api/Secretaria/Documentos/ata', route => {
+    acesso.detalhe++;
+    return route.fulfill({ json: ata234 });
+  });
+  await page.route('**/api/Secretaria/Documentos/ata/exportar?formato=md', route =>
+    route.fulfill({ contentType: 'text/markdown', body: markdownAta }));
+  await page.goto('/secretaria');
+  await expect(botaoCriar(page)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Editar ' + ata234.titulo })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Excluir ' + ata234.titulo })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Baixar ' + ata234.titulo }).press('Enter');
+  const baixado = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: 'MD' }).press('Enter');
+  expect((await baixado).suggestedFilename()).toBe(ata234.titulo + '.md');
+  await page.getByRole('link', { name: 'Visualizar ' + ata234.titulo }).click();
+  await expect(page.getByRole('heading', { name: ata234.titulo, exact: true })).toBeVisible();
+  for (const caminho of ['ata/editar', 'novo']) {
+    await page.goto('/secretaria/documentos/' + caminho);
+    await expect(page).toHaveURL('/perfil');
+  }
+  expect(acesso.detalhe).toBe(1);
 });

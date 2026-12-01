@@ -31,8 +31,8 @@ function nomeArquivo(disposicao: string | null, titulo: string, formato: Formato
   selector: 'app-documento-exportacao',
   imports: [Modal],
   template: `
-    <button class="exportar" type="button" aria-haspopup="dialog"
-      [attr.aria-label]="'Exportar ' + titulo()" (click)="abrir()">
+    <button #gatilho class="exportar" type="button" aria-haspopup="dialog"
+      [attr.aria-label]="(rotulo() + ' ' + titulo()).trim()" (click)="abrir(gatilho)">
       <ng-content />
     </button>
     @if (aberto()) {
@@ -99,6 +99,7 @@ export class DocumentoExportacao {
 
   readonly id = input.required<string | null>();
   readonly titulo = input.required<string>();
+  readonly rotulo = input('Exportar');
   readonly formatos = input<FormatoExportacao[]>();
   readonly carregandoFormatos = input(false);
   readonly alteracoesPendentes = input(false);
@@ -113,7 +114,8 @@ export class DocumentoExportacao {
       : [];
   });
 
-  abrir(): void {
+  abrir(gatilho: HTMLButtonElement): void {
+    gatilho.focus();
     this.erro.set('');
     this.aberto.set(true);
   }

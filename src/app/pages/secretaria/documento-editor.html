@@ -68,6 +68,7 @@
   Visualizar
 </button>
 
+@if (podeExportar()) {
 <app-documento-exportacao class="editor-exportacao"
   [id]="documentoConfirmado() ? id() : null"
   [titulo]="tituloSalvo()"
@@ -91,6 +92,7 @@
   </svg>
   Exportar
 </app-documento-exportacao>
+}
 
     <app-refresh-button type="submit" [disabled]="!podeEditar() || salvando()">
       Salvar documento

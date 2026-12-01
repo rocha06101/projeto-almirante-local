@@ -35,11 +35,14 @@ export class DocumentoLeitura {
   readonly estado = toSignal(inject(ActivatedRoute).paramMap.pipe(
     switchMap(params => this.api.obter(params.get('id')!).pipe(
       map((documento): EstadoLeitura => ({ documento })),
-      catchError((erro: unknown) => of<EstadoLeitura>({
-        erro: erro instanceof HttpErrorResponse && erro.status === 404
-          ? 'Documento não encontrado.'
-          : 'Não foi possível carregar o documento.',
-      })),
+      catchError((erro: unknown) => {
+        const status = erro instanceof HttpErrorResponse ? erro.status : undefined;
+        return of<EstadoLeitura>({
+          erro: status === 404 ? 'Documento não encontrado.'
+            : status === 403 ? 'Você não tem permissão para consultar este documento.'
+              : 'Não foi possível carregar o documento.',
+        });
+      }),
       startWith<EstadoLeitura>({ carregando: true }),
     )),
   ), { initialValue: { carregando: true } as EstadoLeitura });

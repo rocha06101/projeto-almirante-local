@@ -12,7 +12,12 @@ export const TIPOS_DOCUMENTO = ['Ata', 'Autorização de saída', 'Ficha de cada
 export interface DocumentoListagem {
   id: string;
   titulo: string;
-  formatosExportacao?: FormatoExportacao[];
+  tipo: string;
+  autor: { id: string; nome: string };
+  criadoEmUtc: string;
+  atualizadoEmUtc: string;
+  versao: string;
+  formatosExportacao: FormatoExportacao[];
 }
 
 export interface ConteudoDocumento {
@@ -21,8 +26,10 @@ export interface ConteudoDocumento {
   markdown: string;
 }
 
-export interface Documento extends ConteudoDocumento, DocumentoListagem {
+export interface Documento extends ConteudoDocumento {
+  id: string;
   versao: string;
+  formatosExportacao?: FormatoExportacao[];
 }
 
 interface ImportacaoDocumento {
@@ -40,9 +47,9 @@ const caminho = '/Secretaria/Documentos';
 export class DocumentosService {
   private readonly api = inject(ApiService);
 
-  listar(page = 1) {
+  listar(page: number, pageSize: number, busca: string) {
     return this.api.get<{ items: DocumentoListagem[]; total: number }>(caminho, {
-      params: { page, pageSize: 50 },
+      params: busca ? { page, pageSize, busca } : { page, pageSize },
     });
   }
 
@@ -60,8 +67,8 @@ export class DocumentosService {
     );
   }
 
-  criar(conteudo: ConteudoDocumento, chave: string) {
-    return this.api.post<Pick<Documento, 'id' | 'versao'>>(caminho, conteudo, {
+  criar({ titulo, tipo, markdown }: ConteudoDocumento, chave: string) {
+    return this.api.post<Pick<Documento, 'id' | 'versao'>>(caminho, { titulo, tipo, conteudo: markdown }, {
       headers: { 'Idempotency-Key': chave },
     }).pipe(map(resposta => {
       if (!resposta?.id || !resposta.versao) throw new Error('Criação sem confirmação da API.');
@@ -70,25 +77,33 @@ export class DocumentosService {
   }
 
   obter(id: string) {
-    return this.api.get<Documento>(this.caminhoDocumento(id)).pipe(
+    return this.api.get<DocumentoListagem & { conteudo: string }>(this.caminhoDocumento(id)).pipe(
       map(documento => {
         if (documento?.id !== id || typeof documento.titulo !== 'string' ||
-            typeof documento.tipo !== 'string' || typeof documento.markdown !== 'string' ||
+            typeof documento.tipo !== 'string' || typeof documento.conteudo !== 'string' ||
             typeof documento.versao !== 'string' || !documento.versao) {
           throw new Error('Dados do documento inválidos.');
         }
-        return documento;
+        const { conteudo, ...metadados } = documento;
+        return { ...metadados, markdown: conteudo };
       }),
     );
   }
 
-  editar(id: string, versao: string, conteudo: ConteudoDocumento) {
-    return this.api.put<Pick<Documento, 'versao'>>(this.caminhoDocumento(id), { ...conteudo, versao }).pipe(
+  editar(id: string, versao: string, { titulo, tipo, markdown }: ConteudoDocumento) {
+    return this.api.put<Pick<Documento, 'versao'>>(this.caminhoDocumento(id), {
+      titulo, tipo, conteudo: markdown, versao,
+    }).pipe(
       map(resposta => {
         if (!resposta?.versao) throw new Error('Edição sem confirmação da API.');
         return resposta;
       }),
     );
+  }
+
+  excluir(id: string, versao: string, justificativa: string) {
+    // Contrato do DELETE da SecretariaDocumentosController: justificativa obrigatória (1-255 caracteres) e versão.
+    return this.api.delete<void>(this.caminhoDocumento(id), { body: { justificativa, versao } });
   }
 
   exportar(id: string, formato: FormatoExportacao) {

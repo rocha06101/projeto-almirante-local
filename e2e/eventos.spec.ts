@@ -273,6 +273,65 @@ test('cadastro exige confirmação e preserva idempotência após resposta incer
   await expect(descricao.locator('b')).toHaveCount(0);
 });
 
+test('cobranças adicionais por teclado em 320 px, revisão e remoção persistida', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const estado = await preparar(page);
+  estado.eventos[0].seguroObrigatorio = 77.5;
+  estado.eventos[0].valorPorMembro = 100;
+  await abrir(page);
+  await detalhes(page);
+  const dialogo = page.getByRole('dialog');
+  await dialogo.getByRole('button', { name: 'Editar evento' }).click();
+  const adicionar = dialogo.getByRole('button', { name: 'Adicionar cobrança' });
+  await adicionar.focus();
+  await page.keyboard.press('Enter');
+  const linha = (i: number) => dialogo.getByRole('group', { name: `Cobrança adicional ${i}`, exact: true });
+  const titulo = (i: number) => linha(i).getByRole('textbox', { name: 'Título' });
+  await expect(titulo(1)).toBeFocused();
+  await expect(titulo(1)).toHaveAttribute('aria-invalid', 'true');
+  await titulo(1).fill('Inscrição');
+  await page.keyboard.press('Tab');
+  const valor = (i: number) => linha(i).getByRole('spinbutton', { name: 'Valor por participante (R$)' });
+  await expect(valor(1)).toBeFocused();
+  await page.keyboard.type('30');
+  await adicionar.press('Space');
+  await expect(titulo(2)).toBeFocused();
+  await titulo(2).fill('Material');
+  await valor(2).fill('12.50');
+  await expect(dialogo.locator('.estimate')).toContainText('142,50');
+  expect(await dialogo.evaluate(el => el.querySelector('.dialog-body')!.scrollWidth -
+    el.querySelector('.dialog-body')!.clientWidth)).toBeLessThanOrEqual(1);
+
+  const itens = [{ titulo: 'Inscrição', valor: 30 }, { titulo: 'Material', valor: 12.5 }];
+  estado.respostaPut = { ...estado.eventos[0], itensAdicionais: itens, valorPorMembro: 142.5, total: 143, versao: 'AAAAAAAABAE=' };
+  async function salvar() {
+    await dialogo.getByRole('button', { name: 'Revisar evento' }).click();
+    await dialogo.getByLabel('Confirmo a operação e seus efeitos nas cobranças.').check();
+    await dialogo.getByRole('button', { name: 'Confirmar e salvar' }).click();
+    await expect(dialogo.getByRole('button', { name: 'Editar evento' })).toBeVisible();
+  }
+  await salvar();
+  await expect(dialogo.locator('.facts')).toContainText('Inscrição');
+  await expect(dialogo.locator('.total')).toContainText('143,00');
+  await dialogo.getByRole('button', { name: 'Editar evento' }).click();
+  await expect(titulo(2)).toHaveValue('Material');
+  await titulo(2).fill('Kit');
+  await expect(dialogo.locator('.estimate')).toContainText('142,50');
+  await valor(2).fill('10');
+  await expect(dialogo.locator('.estimate')).toContainText('140,00');
+  await dialogo.getByRole('button', { name: 'Remover cobrança 1' }).press('Enter');
+  await expect(titulo(1)).toBeFocused();
+  await expect(titulo(1)).toHaveValue('Kit');
+  await expect(dialogo.locator('.estimate')).toContainText('110,00');
+  await dialogo.getByRole('button', { name: 'Remover cobrança 1' }).press('Space');
+  await expect(adicionar).toBeFocused();
+  await expect(dialogo.locator('.estimate')).toContainText('100,00');
+  estado.respostaPut = { ...estado.eventos[0], itensAdicionais: [], valorPorMembro: 100, total: 100, versao: 'AAAAAAAABAI=' };
+  await salvar();
+  await expect(dialogo.locator('.facts')).not.toContainText('Inscrição');
+  expect(estado.chamadas.filter(c => c.method === 'PUT').map(c => c.body.itensAdicionais)).toEqual([itens, []]);
+});
+
 test('edição mantém versão, exige motivo ao remover membro e recarrega após 409', async ({ page }) => {
   const estado = await preparar(page);
   estado.eventos[0].alimentacao.valor = 0;
@@ -467,7 +526,8 @@ test('membro abre seus dados financeiros no modal sem chamadas administrativas',
   } }));
   const { id, dataEvento, local, transporte, alimentacao, seguroObrigatorio, valorPorMembro } = estado.eventos[0];
   const pessoal: EventoParticipante = {
-    id, dataEvento, local, transporte, alimentacao, seguroObrigatorio, valorPorMembro,
+    id, dataEvento, local, transporte, alimentacao, seguroObrigatorio, valorPorMembro: valorPorMembro + 30,
+    itensAdicionais: [{ titulo: 'Inscrição', valor: 30 }],
     minhaCobranca: { valor: 25, status: 'Pago', vencimento: dataEvento },
     minhasDevolucoes: [{ valor: 20, status: 'Pago', vencimento: dataEvento, valorDevolvido: 12.5, dataDevolucao: dataEvento }],
   };
@@ -490,6 +550,9 @@ test('membro abre seus dados financeiros no modal sem chamadas administrativas',
   await detalhes(page);
   const dialogo = page.getByRole('dialog');
   const financeiro = dialogo.getByRole('region', { name: 'Minha situação financeira' });
+  await expect(dialogo.locator('.facts')).toContainText('Inscrição');
+  await expect(dialogo.locator('.facts')).toContainText('55,00');
+  await expect(financeiro.getByText('R$ 25,00')).toBeVisible();
   await expect(financeiro.getByRole('heading', { name: 'Minha cobrança' })).toBeVisible();
   await expect(financeiro.getByRole('button', { name: 'Atualizar situação financeira' })).toHaveCount(0);
   await expect(financeiro.getByRole('heading', { name: 'Minhas devoluções' })).toBeVisible();

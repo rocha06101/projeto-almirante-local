@@ -7,7 +7,7 @@ button { min-height: 44px; min-width: 44px; padding: 9px 14px; border-radius: 6p
 button:disabled { opacity: .5; cursor: default; } button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid #9773d6; outline-offset: 2px; }
 .close-button { font-size: 24px; border: 0; padding: 0; }
 .date { color: light-dark(#79728b, var(--theme-text-muted)); font-size: 14px; }.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 24px 0; }
-dt { font-weight: 400; color: light-dark(#79728b, var(--theme-text-muted)); font-size: 12px; } dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+dt { overflow-wrap: anywhere; font-weight: 400; color: light-dark(#79728b, var(--theme-text-muted)); font-size: 12px; } dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
 .total { background: light-dark(#f2ecf9, var(--theme-event-surface)); padding: 16px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; border-radius: 8px; font-size: 14px; }.total strong { color: light-dark(#5005a1, var(--theme-event-text)); }
 .participants { padding: 0; list-style: none; }.participants li { display: flex; flex-direction: column; padding: 10px 0; border-bottom: 1px solid light-dark(#eeeaf3, var(--theme-border)); font-size: 13px; overflow-wrap: anywhere; }
 small { display: block; font-size: 11px; color: light-dark(#81788f, var(--theme-text-muted)); overflow-wrap: anywhere; }

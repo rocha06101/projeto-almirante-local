@@ -79,6 +79,36 @@
         <label class="check"><input type="checkbox" name="incluirSeguro" [(ngModel)]="seguroAtivo">Seguro</label>
         <label>Seguro (R$)<input type="number" name="seguro" min="0" step="0.01" placeholder="0" [required]="seguroAtivo"
           [(ngModel)]="modelo.seguroObrigatorio" [disabled]="!seguroAtivo"></label>
+        @for (item of modelo.itensAdicionais; track item.id) {
+          @let titulo = erroAdicional(item, 'titulo');
+          @let valor = erroAdicional(item, 'valor');
+          <div class="additional-charge" role="group" [attr.aria-label]="'Cobrança adicional ' + ($index + 1)">
+            <div>
+              <label>Título
+                <input type="text" [name]="'adicional-titulo-' + item.id" [attr.data-titulo-adicional]="item.id"
+                  placeholder="Ex.: Inscrição" aria-required="true"
+                  [disabled]="!podeAlterarAdicionais()" [ngModel]="item.titulo" (ngModelChange)="alterarAdicional(item, 'titulo', $event)"
+                  [attr.aria-invalid]="!!titulo" [attr.aria-describedby]="titulo ? 'erro-titulo-' + item.id : null">
+              </label>
+              @if (titulo) { <small class="field-error" [id]="'erro-titulo-' + item.id">{{ titulo }}</small> }
+            </div>
+            <div>
+              <label>Valor por participante (R$)
+                <input type="number" inputmode="decimal" step="0.01" min="0.01" [name]="'adicional-valor-' + item.id"
+                  aria-required="true" [disabled]="!podeAlterarAdicionais()" [ngModel]="item.valor"
+                  (ngModelChange)="alterarAdicional(item, 'valor', $event)"
+                  [attr.aria-invalid]="!!valor" [attr.aria-describedby]="valor ? 'erro-valor-' + item.id : null">
+              </label>
+              @if (valor) { <small class="field-error" [id]="'erro-valor-' + item.id">{{ valor }}</small> }
+            </div>
+            <button type="button" class="secondary" [disabled]="!podeAlterarAdicionais()"
+              [attr.aria-label]="'Remover cobrança ' + ($index + 1)" (click)="removerCobranca(item.id)">Remover</button>
+          </div>
+        }
+        <button type="button" class="secondary" data-adicionar-cobranca
+          [disabled]="!podeAlterarAdicionais() || modelo.itensAdicionais.length >= limiteAdicionais"
+          (click)="adicionarCobranca()"><span aria-hidden="true">+</span> Adicionar cobrança</button>
+        @if (modelo.itensAdicionais.length >= limiteAdicionais) { <p role="status">Limite de 20 cobranças adicionais atingido.</p> }
       </fieldset>
       @if (reducaoComPagamento()) { <label>Motivo da redução ou zeragem<textarea name="motivo" required maxlength="255" [(ngModel)]="motivo"></textarea></label> }
       @else if (removeMembros()) { <label>Motivo da remoção de participantes<textarea name="motivo" required maxlength="255" [(ngModel)]="motivo"></textarea></label> }
@@ -99,6 +129,27 @@
         <p>Participantes: {{ evento.quantidadeMembros }} → {{ modelo.membros.length }}.</p>
         @if (exigeMotivo()) { <p>Motivo: {{ motivo.trim() }}</p> }
         @if (removeMembros() && temPagamentos()) { <p>A remoção será validada pelo servidor: antes da data do evento, pagamentos do participante exigem estorno concluído e nenhum valor retido. A partir da data, a remoção preserva o pagamento sem gerar devolução.</p> }
+      }
+      @let adicionais = revisaoAdicionais();
+      @if (adicionais.length) {
+        <h3>Cobranças adicionais</h3>
+        <dl class="review-costs">
+          @for (c of adicionais; track c.id) {
+            <div>
+              <dt>
+                @if (evento && c.acao) { {{ c.acao }} · }
+                @if (c.anterior && c.anterior !== c.titulo) { {{ c.anterior }} → }
+                {{ c.titulo }}
+              </dt>
+              <dd>
+                @if (c.antes !== undefined) {
+                  {{ c.antes | currency:'BRL':'symbol':'1.2-2':'pt-BR' }} →
+                }
+                {{ c.depois === null ? 'Removida' : (c.depois | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}
+              </dd>
+            </div>
+          }
+        </dl>
       }
       @if (reducaoComPagamento()) { <p class="notice">As devoluções aplicáveis serão geradas pendentes, aguardando processamento da tesouraria. Os pagamentos originais permanecem preservados. A diferença estimada de custo não é o valor a devolver: o servidor considera o pagamento efetivo e as devoluções já existentes.</p> }
       @if (cancelaCobrancas()) { <p>Como o custo passou a zero, os lançamentos em aberto serão cancelados.</p> }

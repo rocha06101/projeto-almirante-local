@@ -1,10 +1,10 @@
 import { CurrencyPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, Input, OnInit, computed, inject, output, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, Input, OnInit, afterNextRender, computed, inject, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Subject, catchError, distinctUntilChanged, finalize, of, switchMap } from 'rxjs';
-import { CriarEvento, EditarEvento, EventoDto } from '../../../core/models/evento.model';
+import { CriarEvento, EditarEvento, EventoDto, EventoItemAdicional } from '../../../core/models/evento.model';
 import { MembroResumo } from '../../../core/models/user.model';
 import { EventosService } from '../../../core/services/eventos';
 import { PermissoesService } from '../../../core/services/permissoes';
@@ -12,11 +12,16 @@ import { ToastService } from '../../../core/services/toast.service';
 import { User } from '../../../core/services/user';
 import { temPagamentos, erroEvento, motivoValido, nomeEvento, podeRemoverMembro, respostaIncerta } from '../eventos.utils';
 
+import { cabeEmWindows1252 } from '../../../shared/validators/texto-varchar';
+
+type CampoAdicional = keyof EventoItemAdicional;
+type LinhaAdicional = Omit<EventoItemAdicional, 'valor'> & { id: number; valor: number | null };
 type GrupoParticipantes = 'desbravadores' | 'diretoria' | 'todos';
-type ModeloEvento = Omit<CriarEvento, 'transporte' | 'alimentacao' | 'seguroObrigatorio'> & {
+type ModeloEvento = Omit<CriarEvento, 'transporte' | 'alimentacao' | 'seguroObrigatorio' | 'itensAdicionais'> & {
   transporte: { ehGratis: boolean; valor: number | null };
   alimentacao: { individual: boolean; valor: number | null };
   seguroObrigatorio: number | null;
+  itensAdicionais: LinhaAdicional[];
 };
 const ROLE_DESBRAVADOR = 'DS';
 // Caracteres graváveis nas colunas varchar do backend, incluindo as extensões do Windows-1252.
@@ -41,6 +46,11 @@ export class EventoFormulario implements OnInit {
   private readonly usuarios = inject(User);
   private readonly toast = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly elemento = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly errosAdicionais = signal<Record<string, string>>({});
+  private proximaLinha = 0;
+  readonly limiteAdicionais = 20;
   private readonly datas = new Subject<string>();
   readonly membros = signal<MembroResumo[]>([]);
   readonly grupos = [
@@ -76,7 +86,7 @@ export class EventoFormulario implements OnInit {
   modelo: ModeloEvento = {
     titulo: '', descricao: null, dataEvento: '', local: '', membros: [],
     transporte: { ehGratis: true, valor: null }, alimentacao: { individual: true, valor: null },
-    seguroObrigatorio: null, eventoReferenciaId: null,
+    seguroObrigatorio: null, eventoReferenciaId: null, itensAdicionais: [],
   };
   seguroAtivo = false;
   motivo = '';
@@ -89,10 +99,13 @@ export class EventoFormulario implements OnInit {
   ngOnInit(): void {
     const e = this.evento;
     const pendente = !e && this.api.cadastroPendente();
-    this.modelo = pendente ? structuredClone(pendente.conteudo) : e ? {
+    this.proximaLinha = 0;
+    const itensAdicionais = ((pendente ? pendente.conteudo.itensAdicionais : e?.itensAdicionais) ?? [])
+      .map(item => ({ titulo: item.titulo, valor: item.valor, id: this.proximaLinha++ }));
+    this.modelo = pendente ? { ...structuredClone(pendente.conteudo), itensAdicionais } : e ? {
       titulo: e.titulo ?? '', descricao: e.descricao ?? null,
       dataEvento: e.dataEvento, local: e.local, membros: [...new Set(e.membros)],
-      transporte: { ...e.transporte }, alimentacao: { ...e.alimentacao }, seguroObrigatorio: e.seguroObrigatorio,
+      transporte: { ...e.transporte }, alimentacao: { ...e.alimentacao }, seguroObrigatorio: e.seguroObrigatorio, itensAdicionais,
     } : { ...this.modelo, dataEvento: this.data };
     this.seguroAtivo = (this.modelo.seguroObrigatorio ?? 0) > 0;
     this.estadoInicial = this.estadoEditavel();
@@ -109,6 +122,80 @@ export class EventoFormulario implements OnInit {
       if (r) { this.referencias.set(r.items); this.dataMinima = r.dataMinimaCadastro; }
     });
     if (!e && !pendente && this.modelo.dataEvento) this.datas.next(this.modelo.dataEvento);
+  }
+  podeAlterarAdicionais(): boolean {
+    return this.podeSalvar() && !this.confirmando && !this.salvando() && !this.incerto() && !this.conflito();
+  }
+  adicionarCobranca(): void {
+    if (!this.podeAlterarAdicionais() || this.modelo.itensAdicionais.length >= this.limiteAdicionais) return;
+    const id = this.proximaLinha++;
+    this.modelo.itensAdicionais.push({ id, titulo: '', valor: null });
+    this.focarCobranca(id);
+  }
+  removerCobranca(id: number): void {
+    if (!this.podeAlterarAdicionais()) return;
+    const itens = this.modelo.itensAdicionais;
+    const indice = itens.findIndex(item => item.id === id);
+    if (indice < 0) return;
+    itens.splice(indice, 1);
+    this.focarCobranca((itens[indice] ?? itens[indice - 1])?.id);
+  }
+  private focarCobranca(id?: number): void {
+    afterNextRender(() => {
+      const seletor = id === undefined ? '[data-adicionar-cobranca]' : `[data-titulo-adicional="${id}"]`;
+      this.elemento.nativeElement.querySelector<HTMLElement>(seletor)?.focus();
+    }, { injector: this.injector });
+  }
+  private tituloAdicional(titulo: string): string {
+    // Char.IsWhiteSpace do .NET também inclui NEL e exclui BOM.
+    return titulo.replace(/[\p{Z}\x09-\x0D\x85]+/gu, ' ').replace(/^ | $/g, '');
+  }
+  private validarAdicional(item: LinhaAdicional, campo: CampoAdicional): string {
+    if (campo === 'titulo') {
+      const titulo = this.tituloAdicional(item.titulo);
+      if (!titulo || titulo.length > 100) return 'Informe um título de 1 a 100 caracteres.';
+      if (!cabeEmWindows1252(titulo)) return 'Use caracteres latinos e símbolos compatíveis, sem emojis.';
+      return '';
+    }
+    const valor = item.valor;
+    if (valor == null) return 'Informe o valor por participante.';
+    if (valor <= 0 || !Number.isSafeInteger(Math.round(valor * 100)) || !/^\d+(\.\d{1,2})?$/.test(String(valor))) {
+      return 'Informe um valor positivo, com até duas casas decimais e dentro do limite monetário.';
+    }
+    return '';
+  }
+  erroAdicional(item: LinhaAdicional, campo: CampoAdicional): string {
+    return this.errosAdicionais()[`${item.id}.${campo}`] || this.validarAdicional(item, campo);
+  }
+  alterarAdicional<C extends CampoAdicional>(item: LinhaAdicional, campo: C, valor: LinhaAdicional[C]): void {
+    item[campo] = valor;
+    const chave = `${item.id}.${campo}`;
+    if (this.errosAdicionais()[chave]) this.errosAdicionais.update(erros => ({ ...erros, [chave]: '' }));
+  }
+  private mapearErrosAdicionais(problema: { errors?: Record<string, unknown> } | null, ids: number[]): void {
+    const erros: Record<string, string> = {};
+    for (const [chave, mensagens] of Object.entries(problema?.errors ?? {})) {
+      const campo = /^(?:\$\.)?itensadicionais\[(\d+)\]\.(titulo|valor)$/i.exec(chave);
+      if (!campo) continue;
+      const id = ids[Number(campo[1])];
+      const mensagem = [mensagens].flat().filter(v => typeof v === 'string').join(' ');
+      if (id !== undefined && mensagem) erros[`${id}.${campo[2].toLowerCase()}`] = mensagem;
+    }
+    this.errosAdicionais.set(erros);
+  }
+  revisaoAdicionais() {
+    const atuais = this.modelo.itensAdicionais;
+    const anteriores = this.evento?.itensAdicionais ?? [];
+    return atuais.map(item => {
+      const antes = anteriores.at(item.id);
+      const titulo = this.tituloAdicional(item.titulo);
+      const acao = !antes ? 'Inclusão' : antes.titulo !== titulo
+        ? (antes.valor === item.valor ? 'Renomeação' : 'Renomeação e alteração de valor')
+        : antes.valor !== item.valor ? 'Alteração de valor' : '';
+      return { id: item.id, acao, titulo, anterior: antes?.titulo, antes: antes?.valor, depois: item.valor };
+    }).concat(anteriores.flatMap((item, id) => atuais.some(linha => linha.id === id) ? [] : [{
+      id, acao: 'Remoção', titulo: item.titulo, anterior: undefined, antes: item.valor, depois: null,
+    }]));
   }
   private estadoEditavel(): string {
     return JSON.stringify({ ...this.modelo, descricao: this.modelo.descricao || null,
@@ -234,7 +321,12 @@ export class EventoFormulario implements OnInit {
     if (!this.temPagamentos()) return '';
     if (this.modelo.dataEvento !== e.dataEvento || this.modelo.membros.some(id => !e.membros.includes(id)))
       return 'Com pagamento registrado, não é possível alterar a data nem adicionar participantes.';
-    const custoMudou = this.componentes().some(c => Math.round(c.antes * 100) !== Math.round(c.depois * 100)) ||
+    // A API compara o multiconjunto de valores, independentemente dos títulos e da ordem.
+    const valoresAnteriores = (e.itensAdicionais ?? []).map(item => item.valor).sort((a, b) => a - b);
+    const valoresAtuais = this.modelo.itensAdicionais.map(item => item.valor ?? 0).sort((a, b) => a - b);
+    const adicionaisMudaram = valoresAnteriores.length !== valoresAtuais.length ||
+      valoresAnteriores.some((valor, i) => valor !== valoresAtuais[i]);
+    const custoMudou = adicionaisMudaram || Math.round(this.porMembro() * 100) !== Math.round(e.valorPorMembro * 100) || this.componentes().some(c => Math.round(c.antes * 100) !== Math.round(c.depois * 100)) ||
       this.modelo.transporte.ehGratis !== e.transporte.ehGratis || this.modelo.alimentacao.individual !== e.alimentacao.individual;
     if (custoMudou && !this.reducaoComPagamento())
       return 'Com pagamento registrado, o custo por participante precisa diminuir. Aumento ou troca de componentes mantendo o mesmo total não são permitidos.';
@@ -255,7 +347,11 @@ export class EventoFormulario implements OnInit {
     ];
   }
   porMembro(): number {
-    return this.valoresCustos().reduce<number>((centavos, valor) => centavos + Math.round((valor ?? 0) * 100), 0) / 100;
+    const adicionais = this.modelo.itensAdicionais
+      .filter(item => !this.validarAdicional(item, 'titulo') && !this.validarAdicional(item, 'valor'))
+      .map(item => item.valor);
+    return [...this.valoresCustos(), ...adicionais]
+      .reduce<number>((centavos, valor) => centavos + Math.round((valor ?? 0) * 100), 0) / 100;
   }
   total(): number { return Math.round(this.porMembro() * 100) * this.modelo.membros.length / 100; }
   podeSalvar(): boolean { return this.acesso.tem(this.evento ? 'eventos.editar' : 'eventos.criar'); }
@@ -288,6 +384,10 @@ export class EventoFormulario implements OnInit {
     if (!this.evento && (!this.dataMinima || this.modelo.dataEvento < this.dataMinima)) {
       this.erro.set('Selecione uma data a partir da data mínima de cadastro informada pelo servidor.'); return;
     }
+    if (this.modelo.itensAdicionais.length > this.limiteAdicionais ||
+        this.modelo.itensAdicionais.some(item => this.erroAdicional(item, 'titulo') || this.erroAdicional(item, 'valor'))) {
+      this.erro.set('Confira os títulos e valores das cobranças adicionais.'); return;
+    }
     if (this.exigeMotivo() && !motivoValido(this.motivo)) {
       this.erro.set('Informe o motivo com 1 a 255 caracteres, sem emojis, tabulações ou quebras de linha.'); return;
     }
@@ -307,9 +407,11 @@ export class EventoFormulario implements OnInit {
       this.erro.set('Os dados mudaram após a revisão. Revise novamente antes de confirmar.'); return;
     }
     this.erro.set(''); this.salvando.set(true); this.ocupacao.emit(true);
-    const { eventoReferenciaId, ...base } = this.modelo;
+    const { eventoReferenciaId, itensAdicionais, ...base } = this.modelo;
+    const idsAdicionais = itensAdicionais.map(item => item.id);
     const [transporte, alimentacao, seguro] = this.valoresCustos();
     const conteudo = { ...structuredClone(base), ...this.normalizarTextos(), local: base.local.trim(), membros: [...new Set(base.membros)].sort(),
+      itensAdicionais: itensAdicionais.map(({ titulo, valor }) => ({ titulo: this.tituloAdicional(titulo), valor: valor! })),
       seguroObrigatorio: seguro ?? 0,
       transporte: { ...base.transporte, valor: transporte ?? 0 },
       alimentacao: { ...base.alimentacao, valor: alimentacao ?? 0 } };
@@ -338,6 +440,11 @@ export class EventoFormulario implements OnInit {
         this.incerto.set(!!this.evento && respostaIncerta(e));
         const mensagem = erroEvento(e); this.erro.set(mensagem); this.toast.error(mensagem);
         this.conflito.set(!!this.evento && status === 409);
+        if (status === 400 || status === 409) this.mapearErrosAdicionais(problema, idsAdicionais);
+        if (this.evento && (status === 400 || (status === 409 && Object.keys(this.errosAdicionais()).length))) {
+          this.confirmando = false;
+          this.confirmado = false;
+        }
         if (this.incerto()) this.falhaEdicao.emit('incerta');
         if (this.conflito()) this.falhaEdicao.emit('conflito');
         if (!this.evento && status === 409) {

@@ -276,6 +276,20 @@ describe('Detalhes: minha situação financeira', () => {
     http.expectNone(req => /^\/api\/(Eventos|Membros)(\/|$)/.test(req.url));
   });
 
+  it('mostra a composição padrão separada da cobrança individual confirmada', () => {
+    abrir();
+    responder({ ...pessoal, seguroObrigatorio: 100, valorPorMembro: 142.5,
+      itensAdicionais: [{ titulo: 'Inscrição', valor: 30 }, { titulo: 'Material', valor: 12.5 }],
+      minhaCobranca: { valor: 110, status: 'Pendente', vencimento: pessoal.dataEvento },
+    });
+    const fatos = (fixture.nativeElement as HTMLElement).querySelector('.facts');
+    expect(texto(fatos)).toContain('Seguro por participanteR$ 100,00');
+    expect(texto(fatos)).toContain('InscriçãoR$ 30,00');
+    expect(texto(fatos)).toContain('MaterialR$ 12,50');
+    expect(texto(fatos)).toContain('Custo padrão por participanteR$ 142,50');
+    expect(texto(secao())).toContain('Valor da cobrançaR$ 110,00');
+  });
+
   it('mostra múltiplos registros e distingue valor esperado, devolvido e status oficial', () => {
     abrir();
     responder({ ...pessoal, minhasDevolucoes: [

@@ -1781,7 +1781,7 @@ test('grade exporta com os formatos da API e rejeita resposta sem arquivo válid
   await preparar(page, [secretaria, consultarDocumentos]);
   await page.route(acervo, route => route.fulfill({ json: { items: [ata234, planilha234], total: 2 } }));
   const requisicoes: string[] = [];
-  let falhaTabular: 'html' | 'vazio' | 'rede' = 'html';
+  let falhaTabular: 'html' | 'vazio' | 'rede' | '4xx' | '5xx' = 'html';
   await page.route(/\/api\/Secretaria\/Documentos\/(ata|planilha)\/exportar\?/, route => {
     const url = new URL(route.request().url());
     requisicoes.push(url.pathname + url.search);
@@ -1792,6 +1792,8 @@ test('grade exporta com os formatos da API e rejeita resposta sem arquivo válid
       } });
     }
     if (falhaTabular === 'rede') return route.abort('failed');
+    if (falhaTabular === '4xx') return route.fulfill({ status: 422, json: { title: 'Formato recusado' } });
+    if (falhaTabular === '5xx') return route.fulfill({ status: 503, json: { title: 'Falha temporária' } });
     return route.fulfill(falhaTabular === 'vazio'
       ? { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: '' }
       : { contentType: 'text/html', body: '<html>Resposta inválida</html>' });
@@ -1799,16 +1801,20 @@ test('grade exporta com os formatos da API e rejeita resposta sem arquivo válid
   await page.goto('/secretaria');
   const exportarAta = page.getByRole('button', { name: 'Baixar ' + ata234.titulo });
   const dialogo = page.getByRole('dialog', { name: 'Exportar documento' });
+  let downloads = 0;
+  page.on('download', () => downloads++);
   await exportarAta.press('Enter');
   await expect(dialogo.getByRole('button', { name: 'DOCX' })).toBeVisible();
   await expect(dialogo.getByRole('button', { name: 'XLSX' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(exportarAta).toBeFocused();
   expect(requisicoes).toEqual([]);
+  expect(downloads).toBe(0);
   await exportarAta.click();
   const download = page.waitForEvent('download');
   await dialogo.getByRole('button', { name: 'MD', exact: true }).press('Enter');
   const arquivo = await download;
+  expect(downloads).toBe(1);
   expect(arquivo.suggestedFilename()).toBe('Reunião.md');
   expect(await readFile(await arquivo.path(), 'utf8')).toBe(markdownAta);
   await expect(dialogo).toHaveCount(0);
@@ -1819,7 +1825,7 @@ test('grade exporta com os formatos da API e rejeita resposta sem arquivo válid
   const downloadsInvalidos: string[] = [];
   page.on('download', arquivo => downloadsInvalidos.push(arquivo.suggestedFilename()));
   const exportarXlsx = dialogo.getByRole('button', { name: 'XLSX' });
-  for (const falha of ['html', 'vazio', 'rede'] as const) {
+  for (const falha of ['html', 'vazio', '4xx', '5xx', 'rede'] as const) {
     falhaTabular = falha;
     const terminou = falha === 'rede'
       ? page.waitForEvent('requestfailed', request => request.url().includes('/planilha/exportar'))
@@ -1831,8 +1837,114 @@ test('grade exporta com os formatos da API e rejeita resposta sem arquivo válid
   expect(downloadsInvalidos).toEqual([]);
   expect(requisicoes).toEqual([
     '/api/Secretaria/Documentos/ata/exportar?formato=md',
-    ...Array(3).fill('/api/Secretaria/Documentos/planilha/exportar?formato=xlsx'),
+    ...Array(5).fill('/api/Secretaria/Documentos/planilha/exportar?formato=xlsx'),
   ]);
+});
+
+test('edição atualiza os formatos da grade e exporta o conteúdo mais recente pela linha', async ({ page }) => {
+  await preparar(page, permissoesAcervo);
+  const conteudoAtual = '| Participante | Presença |\n|---|---|\n| Érica Prado | Sim |';
+  let documento = { ...ata234 };
+  const requisicoesExportacao: string[] = [];
+  await page.route(acervo, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [documento], total: 1 } })
+    : route.fallback());
+  await page.route('**/api/Secretaria/Documentos/ata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: documento });
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({
+      titulo: documento.titulo, tipo: documento.tipo, conteudo: conteudoAtual, versao: 'v1',
+    });
+    documento = { ...documento, conteudo: conteudoAtual, versao: 'v2', formatosExportacao: ['pdf', 'md', 'xlsx'] };
+    return route.fulfill({ json: { versao: documento.versao } });
+  });
+  await page.route('**/api/Secretaria/Documentos/ata/exportar?*', route => {
+    requisicoesExportacao.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
+    return route.fulfill({
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      body: Buffer.from(conteudoAtual),
+    });
+  });
+
+  await page.goto('/secretaria');
+  await page.getByRole('link', { name: 'Editar ' + ata234.titulo }).click();
+  await page.getByLabel('Editor Markdown').fill(conteudoAtual);
+  await page.getByRole('button', { name: 'Salvar documento' }).click();
+  await expect(page.getByText('Documento salvo.', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+
+  const baixar = page.getByRole('button', { name: 'Baixar ' + ata234.titulo });
+  await baixar.click();
+  const dialogo = page.getByRole('dialog', { name: 'Exportar documento' });
+  await expect(dialogo.getByRole('button', { name: 'XLSX', exact: true })).toBeVisible();
+  await expect(dialogo.getByRole('button', { name: 'DOCX', exact: true })).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await dialogo.getByRole('button', { name: 'XLSX', exact: true }).click();
+  const arquivo = await download;
+  expect(await readFile(await arquivo.path(), 'utf8')).toBe(conteudoAtual);
+  expect(requisicoesExportacao).toEqual(['/api/Secretaria/Documentos/ata/exportar?formato=xlsx']);
+});
+
+test('grade escura em 360px mantém ações acessíveis por teclado e rolagem na tabela', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('app-theme', 'dark'));
+  await preparar(page, permissoesAcervo);
+  await page.route(acervo, route => route.fulfill({ json: { items: [ata234], total: 1 } }));
+  await page.route('**/api/Secretaria/Documentos/ata', route => route.fulfill({ json: ata234 }));
+  const exportacoes: string[] = [];
+  await page.route('**/api/Secretaria/Documentos/ata/exportar?*', route => {
+    exportacoes.push(route.request().url());
+    return route.fulfill({ contentType: 'application/pdf', body: 'PDF' });
+  });
+
+  await page.goto('/secretaria');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const painel = painelDocumentos(page);
+  const linha = painel.getByRole('row').filter({ hasText: ata234.titulo });
+  const baixar = linha.getByRole('button', { name: 'Baixar ' + ata234.titulo });
+  const visualizar = linha.getByRole('link', { name: 'Visualizar ' + ata234.titulo });
+  const editar = linha.getByRole('link', { name: 'Editar ' + ata234.titulo });
+  const excluir = linha.getByRole('button', { name: 'Excluir ' + ata234.titulo });
+  const areaTabela = painel.locator('.table-scroll');
+  await expect(areaTabela).toBeVisible();
+  expect(await areaTabela.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect((await measureOverflow(page)).documentOverflow).toBe(0);
+  expect(await linha.locator('button, a').evaluateAll(alvos => alvos.every(alvo => {
+    const caixa = alvo.getBoundingClientRect();
+    return caixa.width >= 44 && caixa.height >= 44;
+  }))).toBe(true);
+
+  await baixar.focus();
+  await page.keyboard.press('Tab');
+  await expect(visualizar).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(editar).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(excluir).toBeFocused();
+  await expect(excluir).toHaveCSS('outline-style', 'solid');
+  await expect(excluir).toHaveCSS('outline-width', '2px');
+
+  await baixar.press('Enter');
+  const dialogoExportacao = page.getByRole('dialog', { name: 'Exportar documento' });
+  await expect(dialogoExportacao).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(baixar).toBeFocused();
+  expect(exportacoes).toEqual([]);
+
+  await visualizar.press('Space');
+  await expect(page).toHaveURL(/\/ata\/visualizar$/);
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+  const editarAtualizado = page.getByRole('link', { name: 'Editar ' + ata234.titulo });
+  await editarAtualizado.press('Enter');
+  await expect(page).toHaveURL(/\/ata\/editar$/);
+  await page.getByRole('link', { name: 'Voltar à Secretaria' }).click();
+  const excluirAtualizado = page.getByRole('button', { name: 'Excluir ' + ata234.titulo });
+  await excluirAtualizado.press('Space');
+  const dialogoExclusao = page.getByRole('dialog', { name: 'Excluir documento' });
+  await expect(dialogoExclusao).toContainText(ata234.titulo);
+  await dialogoExclusao.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(excluirAtualizado).toBeFocused();
+  expect(exportacoes).toEqual([]);
 });
 
 test('leitura mostra 404 e o guard bloqueia acesso direto sem permissão da Secretaria', async ({ page }) => {

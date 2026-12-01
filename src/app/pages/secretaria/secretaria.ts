@@ -282,6 +282,12 @@ export class Secretaria extends UsuariosListagem implements OnInit {
     return dataDocumento.format(new Date(utc));
   }
 
+  ativarDocumentoPorEspaco(evento: KeyboardEvent): void {
+    if (evento.code !== 'Space' || evento.repeat) return;
+    evento.preventDefault();
+    (evento.currentTarget as HTMLElement).click();
+  }
+
   abrirExclusaoDocumento(documento: DocumentoListagem, botao: HTMLButtonElement): void {
     if (!this.podeExcluirDocumento()) return;
     botao.focus();

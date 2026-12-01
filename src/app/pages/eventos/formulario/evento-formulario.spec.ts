@@ -34,9 +34,9 @@ describe('Formulário de eventos: efeitos financeiros e confirmação', () => {
     http = TestBed.inject(HttpTestingController);
   });
   afterEach(() => http.verify());
-  function formulario(edicao = false, falhaMembros = false) {
+  function formulario(edicao: boolean | EventoDto = false, falhaMembros = false) {
     const fixture = TestBed.createComponent(EventoFormulario), c = fixture.componentInstance;
-    c.data = '2026-11-17'; c.dataMinima = '2026-11-01'; c.evento = edicao ? structuredClone(evento) : null;
+    c.data = '2026-11-17'; c.dataMinima = '2026-11-01'; c.evento = edicao ? (typeof edicao === 'boolean' ? structuredClone(evento) : edicao) : null;
     c.ngOnInit();
     http.match('/api/Membros').forEach(r => {
       if (falhaMembros) r.flush({}, { status: 503, statusText: 'Unavailable' });
@@ -50,6 +50,140 @@ describe('Formulário de eventos: efeitos financeiros e confirmação', () => {
     c.seguroAtivo = true; c.modelo.seguroObrigatorio = 5;
     c.revisar();
   }
+  function adicionar(c: EventoFormulario, titulo: string, valor: number | null) {
+    c.adicionarCobranca();
+    const linha = c.modelo.itensAdicionais.at(-1)!;
+    c.alterarAdicional(linha, 'titulo', titulo);
+    c.alterarAdicional(linha, 'valor', valor);
+    return linha;
+  }
+  const comAdicionais: EventoDto = {
+    ...evento, seguroObrigatorio: 100, valorPorMembro: 142.5, total: 285,
+    itensAdicionais: [{ titulo: 'Inscrição', valor: 30 }, { titulo: 'Material', valor: 12.5 }],
+  };
+
+  it('soma os adicionais em centavos e envia títulos normalizados sem ids', () => {
+    const { c } = formulario();
+    const a = adicionar(c, '  Inscrição ', 30);
+    const b = adicionar(c, 'Material   do evento', 12.5);
+    revisar(c); c.confirmando = false;
+    c.modelo.seguroObrigatorio = 100;
+    expect(c.porMembro()).toBe(142.5);
+    expect(c.total()).toBe(142.5);
+    expect(c.temAlteracoes()).toBe(true);
+    c.revisar(); c.confirmado = true;
+    c.alterarAdicional(b, 'valor', 10);
+    c.salvar();
+    expect(c.confirmando).toBe(false);
+    http.expectNone(r => r.method === 'POST');
+    c.alterarAdicional(b, 'valor', 12.5);
+    c.revisar(); c.confirmado = true; c.salvar();
+    const req = http.expectOne({ url: '/api/Eventos', method: 'POST' });
+    expect(req.request.body.itensAdicionais).toEqual([
+      { titulo: 'Inscrição', valor: 30 }, { titulo: 'Material do evento', valor: 12.5 },
+    ]);
+    req.flush(comAdicionais);
+    expect(a.titulo).toBe('  Inscrição ');
+  });
+
+  it('remove linhas iniciais, intermediárias e finais sem alterar as restantes e envia lista vazia', () => {
+    const { c } = formulario(comAdicionais);
+    expect(c.temAlteracoes()).toBe(false);
+    const [a, b] = c.modelo.itensAdicionais;
+    const x = adicionar(c, 'Material', 4);
+    const y = adicionar(c, 'Material', 6);
+    c.removerCobranca(x.id);
+    c.removerCobranca(y.id);
+    expect(c.modelo.itensAdicionais).toEqual([a, b]);
+    c.alterarAdicional(b, 'titulo', 'Kit');
+    expect(c.porMembro()).toBe(142.5);
+    c.alterarAdicional(b, 'valor', 10);
+    expect(c.porMembro()).toBe(140);
+    expect(c.revisaoAdicionais()[1]).toMatchObject({ anterior: 'Material', titulo: 'Kit', antes: 12.5, depois: 10 });
+    c.removerCobranca(a.id);
+    expect(c.porMembro()).toBe(110);
+    expect(c.modelo.itensAdicionais).toEqual([b]);
+    c.removerCobranca(b.id);
+    expect(c.porMembro()).toBe(100);
+    expect(c.revisaoAdicionais().map(i => i.acao)).toEqual(['Remoção', 'Remoção']);
+    expect(comAdicionais.itensAdicionais).toEqual([{ titulo: 'Inscrição', valor: 30 }, { titulo: 'Material', valor: 12.5 }]);
+    c.revisar(); c.confirmado = true; c.salvar();
+    const req = http.expectOne({ url: '/api/Eventos/e1', method: 'PUT' });
+    expect(req.request.body).toMatchObject({ itensAdicionais: [], versao: evento.versao });
+    req.flush({ ...comAdicionais, itensAdicionais: [], valorPorMembro: 100 });
+  });
+
+  it('limita a coleção a 20 cobranças', () => {
+    const { c } = formulario();
+    for (let i = 0; i < 21; i++) c.adicionarCobranca();
+    expect(c.modelo.itensAdicionais).toHaveLength(20);
+    expect(new Set(c.modelo.itensAdicionais.map(i => i.id)).size).toBe(20);
+  });
+
+  it.each([
+    ['', 1, 'titulo'], ['   ', 1, 'titulo'], ['x'.repeat(101), 1, 'titulo'], ['🎽', 1, 'titulo'],
+    ['Kit', null, 'valor'], ['Kit', 0, 'valor'], ['Kit', -1, 'valor'], ['Kit', 12.501, 'valor'],
+    ['Kit', Infinity, 'valor'], ['Kit', 1e16, 'valor'],
+  ] as const)('rejeita cobrança inválida %s / %s', (titulo, valor, campo) => {
+    const { c } = formulario();
+    const linha = adicionar(c, titulo, valor);
+    revisar(c);
+    expect(c.confirmando).toBe(false);
+    expect(c.erroAdicional(linha, campo)).toBeTruthy();
+    expect(c.porMembro()).toBe(5);
+    expect(c.modelo.itensAdicionais).toEqual([linha]);
+  });
+
+  it.each([400, 409])('preserva edição e associa erros indexados após %s', status => {
+    const { c } = formulario(comAdicionais);
+    const [a, b] = c.modelo.itensAdicionais;
+    c.alterarAdicional(b, 'valor', 10);
+    c.revisar(); c.confirmado = true; c.salvar();
+    http.expectOne('/api/Eventos/e1').flush({ errors: {
+      'ItensAdicionais[1].Valor': ['Valor recusado.'], 'itensAdicionais[0].titulo': ['Título recusado.'],
+    } }, { status, statusText: 'Erro' });
+    expect(c.erroAdicional(a, 'titulo')).toBe('Título recusado.');
+    expect(c.erroAdicional(b, 'valor')).toBe('Valor recusado.');
+    expect(c.erroAdicional(a, 'valor')).toBe('');
+    expect(c.modelo.itensAdicionais).toEqual([a, b]);
+    expect(b.valor).toBe(10);
+    expect(c.conflito()).toBe(status === 409);
+    expect(c.confirmando).toBe(false);
+    expect(toast.success).not.toHaveBeenCalled();
+    c.revisar(); c.confirmado = true; c.salvar();
+    http.expectNone(r => r.method === 'PUT');
+  });
+
+  it('com pagamento parcial conhecido permite renomear, bloqueia aumento e redistribuição e exige motivo na redução', () => {
+    const { c } = formulario({
+      ...comAdicionais, lancamentos: [{ id: 'l1', membroId: 'm1', valor: 142.5, status: 'Pendente', valorPago: 10 }],
+    });
+    const [a, b] = c.modelo.itensAdicionais;
+    c.alterarAdicional(b, 'titulo', 'Kit');
+    c.revisar();
+    expect(c.confirmando).toBe(true);
+    expect(c.revisaoAdicionais()[1].acao).toBe('Renomeação');
+    c.alterarAdicional(b, 'valor', 13);
+    c.revisar();
+    expect(c.confirmando).toBe(false);
+    c.alterarAdicional(a, 'valor', 29.5);
+    c.revisar();
+    expect(c.confirmando).toBe(false);
+    expect(c.erro()).toContain('mesmo total');
+    c.alterarAdicional(b, 'valor', 10);
+    c.revisar();
+    expect(c.erro()).toContain('motivo');
+    c.motivo = 'Patrocínio'; c.revisar();
+    expect(c.confirmando).toBe(true);
+    c.salvar(); http.expectNone(r => r.method === 'PUT');
+    c.confirmado = true; c.salvar();
+    const req = http.expectOne('/api/Eventos/e1');
+    expect(req.request.body).toMatchObject({ motivo: 'Patrocínio', versao: evento.versao,
+      itensAdicionais: [{ titulo: 'Inscrição', valor: 29.5 }, { titulo: 'Kit', valor: 10 }],
+    });
+    req.flush(comAdicionais);
+  });
+
   it('carregamento e busca não são alterações; campos, grupos e custos são protegidos', () => {
     const { c } = formulario(true);
     expect(c.temAlteracoes()).toBe(false);
@@ -70,15 +204,21 @@ describe('Formulário de eventos: efeitos financeiros e confirmação', () => {
     const req = http.expectOne('/api/Eventos');
     expect(req.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
     expect(req.request.body.transporte.valor).toBe(0); expect(req.request.body.alimentacao.valor).toBe(0);
+    expect(req.request.body.itensAdicionais).toEqual([]);
     expect(req.request.body).not.toHaveProperty('total'); expect(req.request.body).not.toHaveProperty('versao');
     req.flush(evento); expect(toast.success).toHaveBeenCalled();
   });
   it('recupera a operação pendente ao reabrir e repete a chave e corpo exatos', () => {
-    const { c, fixture } = formulario(); revisar(c); c.confirmado = true; c.salvar();
+    const { c, fixture } = formulario();
+    adicionar(c, 'Inscrição', 30); adicionar(c, 'Material', 12.5);
+    revisar(c); c.confirmado = true; c.salvar();
     const primeira = http.expectOne('/api/Eventos'); const chave = primeira.request.headers.get('Idempotency-Key'); const body = primeira.request.body;
     primeira.flush({}, { status: 503, statusText: 'Unavailable' }); fixture.destroy();
     const segunda = formulario().c;
-    expect(segunda.confirmando).toBe(true); expect(segunda.modelo).toEqual(body);
+    expect(segunda.confirmando).toBe(true);
+    const { itensAdicionais, ...dados } = segunda.modelo;
+    expect({ ...dados, itensAdicionais: itensAdicionais.map(({ titulo, valor }) => ({ titulo, valor })) }).toEqual(body);
+    expect(itensAdicionais.map(i => i.titulo)).toEqual(['Inscrição', 'Material']);
     segunda.confirmado = true; segunda.salvar(); const req = http.expectOne('/api/Eventos');
     expect(req.request.headers.get('Idempotency-Key')).toBe(chave); expect(req.request.body).toEqual(body); req.flush(evento);
     expect(TestBed.inject(EventosService).cadastroPendente()).toBeNull();

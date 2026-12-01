@@ -28,3 +28,20 @@ button { min-height: 44px; border-radius: 6px; border: 1px solid light-dark(#d8d
 .primary { background: #5005a1; color: white; border-color: #5005a1; }.secondary { background: var(--theme-surface); color: light-dark(#5005a1, var(--theme-event-text)); }
 button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 480px) { .fields { grid-template-columns: 1fr; gap: 0; } footer button { flex: 1; } }
+
+.additional-charge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid light-dark(#e4e2ed, var(--theme-border));
+}
+.additional-charge label { margin: 0; }
+.additional-charge button { margin-top: 25px; }
+.field-error { color: light-dark(#8a2440, var(--theme-danger-text)); overflow-wrap: anywhere; }
+.review-costs dt { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .additional-charge { grid-template-columns: minmax(0, 1fr); }
+  .additional-charge button { margin: 0; justify-self: start; }
+}

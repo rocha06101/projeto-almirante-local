@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { APIResponse, expect, Page, test } from '@playwright/test';
-import type { EventoDto } from '../src/app/core/models/evento.model';
+import { APIResponse, expect, Page, PlaywrightTestArgs, PlaywrightTestOptions, test } from '@playwright/test';
+import type { EventoDto, EventoParticipante } from '../src/app/core/models/evento.model';
 
 // Executar somente com a instância descartável documentada no relatório.
 const senhaAdmin = process.env['ISSUE213_SENHA_ADMIN'];
@@ -34,7 +34,16 @@ function corpoEdicao(e: EventoDto, alteracoes: Partial<EventoDto> = {}) {
   return { titulo, descricao, local, dataEvento, membros, transporte, alimentacao, seguroObrigatorio, versao, motivo: 'Homologação #213' };
 }
 
-test('A–J | reconciliação financeira com Angular, .NET e SQL Server descartável', async ({ page, browser, baseURL }) => {
+test('A–J | reconciliação financeira com Angular, .NET e SQL Server descartável',
+  async ({ page, browser, baseURL }) => homologar({ page, browser, baseURL }, false));
+
+test('#226 | cobranças adicionais com Angular, .NET e SQL Server descartável',
+  async ({ page, browser, baseURL }) => homologar({ page, browser, baseURL }, true));
+
+async function homologar(
+  { page, browser, baseURL }: Pick<PlaywrightTestArgs & PlaywrightTestOptions, 'page' | 'browser' | 'baseURL'>,
+  adicionais: boolean,
+) {
   test.skip(process.env['ISSUE213_HOMOLOGACAO_ISOLADA'] !== '1' || !senhaAdmin, 'Exige ambiente descartável e credenciais de teste.');
   expect(baseURL).toBe('https://localhost:4213');
   // Confere que a UI está ligada ao backend local dedicado antes da primeira mutação.
@@ -144,6 +153,83 @@ test('A–J | reconciliação financeira com Angular, .NET e SQL Server descart�
     await dialogo.getByRole('button', { name: `Solicitar estorno de ${nome('ANA')}` }).click();
     await dialogo.getByLabel('Motivo do estorno').fill('Homologação #213');
     await dialogo.getByLabel('Confirmo a solicitação de estorno somente deste participante.').check();
+  }
+
+  if (adicionais) {
+    await page.goto('/eventos');
+    await expect(page.getByText('Carregando eventos do período…')).toBeHidden();
+    await expect(page.locator('.fc-dayGridMonth-view')).toBeVisible();
+    const dataEvento = dataFutura(12);
+    const dia = page.locator(`.fc-day[data-date="${dataEvento}"] .day-button`);
+    if (!(await dia.count())) await page.getByRole('button', { name: 'Próximo mês', exact: true }).click();
+    await dia.click();
+    await dia.click();
+    await dialogo.getByLabel('Título', { exact: true }).fill(nome('Adicionais'));
+    await dialogo.getByLabel('Local', { exact: true }).fill('Sede de homologação');
+    await dialogo.getByLabel(nome('ANA'), { exact: true }).check();
+    await dialogo.getByLabel('Seguro', { exact: true }).check();
+    await dialogo.getByLabel('Seguro (R$)').fill('100');
+    const itens = [{ titulo: 'Inscrição', valor: 30 }, { titulo: 'Material', valor: 12.5 }];
+    const linha = (i: number) => dialogo.getByRole('group', { name: `Cobrança adicional ${i}`, exact: true });
+    for (const [i, item] of itens.entries()) {
+      await dialogo.getByRole('button', { name: 'Adicionar cobrança' }).click();
+      await linha(i + 1).getByRole('textbox', { name: 'Título' }).fill(item.titulo);
+      await linha(i + 1).getByRole('spinbutton').fill(String(item.valor));
+    }
+    const estimativa = dialogo.locator('.estimate');
+    await expect(estimativa).toContainText('142,50');
+
+    async function salvar(method: 'POST' | 'PUT', caminho: string, status: number) {
+      await dialogo.getByRole('button', { name: 'Revisar evento' }).click();
+      await dialogo.getByLabel('Confirmo a operação e seus efeitos nas cobranças.').check();
+      const espera = page.waitForResponse(r => r.url().endsWith(caminho) && r.request().method() === method);
+      await dialogo.getByRole('button', { name: 'Confirmar e salvar' }).click();
+      const resposta = await espera;
+      return { dto: await json<EventoDto>(resposta, status), corpo: resposta.request().postDataJSON() };
+    }
+
+    const { dto: criado, corpo } = await salvar('POST', '/api/Eventos', 201);
+    expect(corpo.itensAdicionais).toEqual(itens);
+    expect(criado).toMatchObject({ itensAdicionais: itens, valorPorMembro: 142.5, total: 142.5,
+      lancamentos: [expect.objectContaining({ membroId: primeiro.id, valor: 142.5 })],
+    });
+    await expect(dialogo).toBeHidden();
+    expect((await consultar(criado)).itensAdicionais).toEqual(itens);
+    const contexto = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+    try {
+      const participante = await contexto.newPage();
+      const tokenMembro = await entrar(participante, primeiro.email, primeiro.senha);
+      const meu = await json<EventoParticipante>(await participante.request.get(`/api/Me/Eventos/${criado.id}`, {
+        headers: { Authorization: `Bearer ${tokenMembro}` },
+      }), 200);
+      expect(meu).toMatchObject({ itensAdicionais: itens, valorPorMembro: 142.5, minhaCobranca: { valor: 142.5 } });
+    } finally {
+      await contexto.close();
+    }
+
+    await abrir(criado);
+    await expect(dialogo.locator('.facts')).toContainText('Material');
+    await dialogo.getByRole('button', { name: 'Editar evento' }).click();
+    const material = linha(2).getByRole('textbox', { name: 'Título' });
+    await expect(material).toHaveValue('Material');
+    await material.fill('Kit');
+    await expect(estimativa).toContainText('142,50');
+    await linha(2).getByRole('spinbutton').fill('10');
+    await expect(estimativa).toContainText('140,00');
+    const caminho = `/api/Eventos/${criado.id}`;
+    const { dto: atualizado } = await salvar('PUT', caminho, 200);
+    expect((await consultar(atualizado)).itensAdicionais).toEqual([itens[0], { titulo: 'Kit', valor: 10 }]);
+    await dialogo.getByRole('button', { name: 'Editar evento' }).click();
+    await dialogo.getByRole('button', { name: 'Remover cobrança 1' }).click();
+    await expect(estimativa).toContainText('110,00');
+    await dialogo.getByRole('button', { name: 'Remover cobrança 1' }).click();
+    await expect(estimativa).toContainText('100,00');
+    const { dto: semItens, corpo: remocao } = await salvar('PUT', caminho, 200);
+    expect(remocao).toMatchObject({ itensAdicionais: [], versao: atualizado.versao });
+    expect(await consultar(semItens)).toMatchObject({ itensAdicionais: [], valorPorMembro: 100, total: 100,
+      lancamentos: [expect.objectContaining({ membroId: primeiro.id, valor: 100 })],
+    });
+    return;
   }
 
   await test.step('A | evento com pagamento integral', async () => {
@@ -330,4 +416,4 @@ test('A–J | reconciliação financeira com Angular, .NET e SQL Server descart�
     }
   });
   console.log(`Homologação ${marca}: cenários A–J e RBAC concluídos.`);
-});
+}

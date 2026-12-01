@@ -46,6 +46,8 @@ export class EventosService {
   obterMeuEvento(id: string) {
     return this.api.get<EventoParticipante>(`/Me/Eventos/${encodeURIComponent(id)}`).pipe(map(evento => {
       if (!resumoPessoalValido(evento) || evento.id !== id || !Number.isFinite(evento.valorPorMembro) ||
+          (evento.itensAdicionais !== undefined && (!Array.isArray(evento.itensAdicionais) ||
+            !evento.itensAdicionais.every(item => item && typeof item.titulo === 'string' && Number.isFinite(item.valor)))) ||
           (evento.descricao != null && typeof evento.descricao !== 'string') ||
           (evento.minhaCobranca !== null && !lancamentoPessoalValido(evento.minhaCobranca)) ||
           (evento.minhasDevolucoes != null &&

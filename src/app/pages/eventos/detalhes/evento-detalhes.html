@@ -54,10 +54,8 @@
             <p class="date">{{ formatarData(e.dataEvento) }}</p>
             @if (e.descricao?.trim()) { <p class="event-description">{{ e.descricao }}</p> }
             <dl class="facts"><div><dt>Local</dt><dd>{{ e.local }}</dd></div><div><dt>Participantes</dt><dd>{{ e.quantidadeMembros }}</dd></div>
-              <div><dt>Transporte por participante</dt><dd>{{ e.transporte.ehGratis ? 'Gratuito' : (e.transporte.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
-              <div><dt>Alimentação por participante</dt><dd>{{ e.alimentacao.individual ? 'Por conta do participante' : (e.alimentacao.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
-              <div><dt>Seguro por participante</dt><dd>{{ e.seguroObrigatorio > 0 ? (e.seguroObrigatorio | currency:'BRL':'symbol':'1.2-2':'pt-BR') : 'Sem custo de seguro' }}</dd></div>
-              <div><dt>Custo por participante</dt><dd>{{ e.valorPorMembro | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+              <ng-container [ngTemplateOutlet]="composicao" [ngTemplateOutletContext]="{ $implicit: e }" />
+              <div><dt>Custo padrão por participante</dt><dd>{{ e.valorPorMembro | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
             </dl>
             <ng-container [ngTemplateOutlet]="situacaoFinanceira" />
             <p class="total">Total deste cadastro <strong>{{ e.total | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong></p>
@@ -106,7 +104,8 @@
             }
             <dl class="facts">
               <div><dt>Local</dt><dd>{{ pessoal.evento.local }}</dd></div>
-              <div><dt>Custo por participante</dt><dd>{{ pessoal.evento.valorPorMembro | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+              <ng-container [ngTemplateOutlet]="composicao" [ngTemplateOutletContext]="{ $implicit: pessoal.evento }" />
+              <div><dt>Custo padrão por participante</dt><dd>{{ pessoal.evento.valorPorMembro | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
             </dl>
           } @else if (pessoal.estado === 'indisponivel') {
             <p role="status">Evento indisponível para consulta.</p>
@@ -179,5 +178,14 @@
         <p>Você não tem cobranças ou devoluções para este evento.</p>
       }
     </section>
+  }
+</ng-template>
+
+<ng-template #composicao let-e>
+  <div><dt>Transporte por participante</dt><dd>{{ e.transporte.ehGratis ? 'Gratuito' : (e.transporte.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+  <div><dt>Alimentação por participante</dt><dd>{{ e.alimentacao.individual ? 'Por conta do participante' : (e.alimentacao.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+  <div><dt>Seguro por participante</dt><dd>{{ e.seguroObrigatorio > 0 ? (e.seguroObrigatorio | currency:'BRL':'symbol':'1.2-2':'pt-BR') : 'Sem custo de seguro' }}</dd></div>
+  @for (item of e.itensAdicionais ?? []; track $index) {
+    <div><dt>{{ item.titulo }}</dt><dd>{{ item.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
   }
 </ng-template>

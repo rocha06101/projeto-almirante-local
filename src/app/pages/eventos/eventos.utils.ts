@@ -51,8 +51,11 @@ export function mapearEventos(eventos: EventoCalendarioItem[]): EventInput[] {
     extendedProps: { participantes: evento.quantidadeMembros, grupo: grupoEvento(evento, eventos) },
   }));
 }
+function temPagamentoLancamento(l: EventoDto['lancamentos'][number]): boolean {
+  return l.status === 'Pago' || (l.valorPago ?? 0) > 0;
+}
 export function temPagamentos(evento: EventoDto | null): boolean {
-  return !!evento?.lancamentos.some(l => l.status === 'Pago');
+  return !!evento?.lancamentos.some(temPagamentoLancamento);
 }
 export function motivoValido(motivo: string): boolean {
   const texto = motivo.trim();
@@ -61,14 +64,14 @@ export function motivoValido(motivo: string): boolean {
 export function respostaIncerta(erro: unknown): boolean {
   return erro instanceof HttpErrorResponse ? erro.status === 0 || erro.status >= 500 : true;
 }
-/** O DTO não expõe ValorPago: devoluções baixadas não provam ausência de valor retido.
+/** DTOs anteriores podem omitir ValorPago: devoluções baixadas não provam ausência de valor retido.
  * false = bloqueio conhecido; null = somente o servidor pode decidir; true = sem pagamento.
  * A soma de valores esperados nunca é comparada com o valor da cobrança (pode haver pagamento parcial).
  */
 export function liquidacaoConfirmavel(evento: EventoDto, membroId?: string): boolean | null {
   const devolucoes = (evento.devolucoes ?? []).filter(d => !membroId || d.membroId === membroId);
   if (devolucoes.some(d => d.status !== 'Pago')) return false;
-  const pagos = evento.lancamentos.filter(l => l.status === 'Pago' && (!membroId || l.membroId === membroId));
+  const pagos = evento.lancamentos.filter(l => temPagamentoLancamento(l) && (!membroId || l.membroId === membroId));
   if (!pagos.length) return true;
   if (pagos.some(p => !devolucoes.some(d => d.lancamentoOrigemId === p.id))) return false;
   return null;

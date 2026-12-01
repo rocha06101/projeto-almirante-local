@@ -1,3 +1,8 @@
+export interface EventoItemAdicional {
+  titulo: string;
+  valor: number;
+}
+
 /** Contrato de EventoDtos.cs. Datas civis e rowversion opaca, sem conversão UTC. */
 export interface EventoConteudo {
   dataEvento: string;
@@ -6,6 +11,7 @@ export interface EventoConteudo {
   alimentacao: { individual: boolean; valor: number };
   seguroObrigatorio: number;
   membros: string[];
+  itensAdicionais?: EventoItemAdicional[];
 }
 
 export interface CriarEvento extends EventoConteudo {
@@ -25,6 +31,7 @@ export interface EventoLancamento {
   id: string;
   membroId: string;
   valor: number;
+  valorPago?: number | null;
   status: 'Pendente' | 'Pago' | 'Atrasado';
 }
 
@@ -78,7 +85,7 @@ export interface MinhaDevolucao {
 }
 
 export interface EventoParticipante extends Pick<EventoConteudo,
-  'dataEvento' | 'local' | 'transporte' | 'alimentacao' | 'seguroObrigatorio'> {
+  'dataEvento' | 'local' | 'transporte' | 'alimentacao' | 'seguroObrigatorio' | 'itensAdicionais'> {
   id: string;
   /** Ausentes na API anterior aos títulos de eventos. */
   titulo?: string | null;

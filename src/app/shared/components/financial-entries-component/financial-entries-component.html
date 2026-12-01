@@ -54,7 +54,7 @@
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()">
         <div class="modal-header">
           <h3 id="modal-title">{{ modalTitle() }}</h3>
-          <button type="button" class="close-button" aria-label="Fechar modal" [disabled]="modalDevolucaoOcupado()" (click)="closeModal()">×</button>
+          <button type="button" class="close-button" aria-label="Fechar modal" [disabled]="modalOcupado()" (click)="closeModal()">×</button>
         </div>
 
         @if (mode === 'view' && selected(); as item) {
@@ -171,6 +171,58 @@
               }
             }
           </div>
+        } @else if (modalCobranca() && selected(); as item) {
+          <form class="modal-body" (ngSubmit)="confirmarCobranca()" novalidate>
+            <dl class="detail-list">
+              <div><dt>Participante</dt><dd>{{ item.membroNome }}</dd></div>
+              <div><dt>Evento</dt><dd>{{ item.descricao?.trim() || item.eventoId }}</dd></div>
+              <div><dt>Valor atual</dt><dd>{{ formatCurrency(item.valor) }}</dd></div>
+            </dl>
+            @if (!cobrancaDesatualizada()) {
+              @if (mode === 'ajustarCobranca') {
+                <label class="form-field">
+                  <span>Novo valor (R$)</span>
+                  <input type="text" inputmode="decimal" name="novoValor" required
+                    [attr.cdkFocusInitial]="precisaConsultarCobranca() ? null : ''"
+                    [ngModel]="valorCobrancaTexto()" (ngModelChange)="valorCobrancaTexto.set($event)"
+                    [disabled]="modalOcupado() || precisaConsultarCobranca()" />
+                </label>
+                @let novoValor = novoValorCobranca();
+                @if (novoValor !== null && novoValor !== item.valor) {
+                  <p>{{ item.membroNome }} · {{ formatCurrency(item.valor) }} → {{ formatCurrency(novoValor) }}</p>
+                }
+              } @else {
+                <p class="delete-text">
+                  A cobrança de {{ formatCurrency(item.valor) }} de {{ item.membroNome }} será removida.
+                  A inscrição de {{ item.membroNome }} no evento será mantida.
+                </p>
+                <label class="form-field">
+                  <span>Motivo da isenção</span>
+                  <input type="text" name="motivoIsencao" maxlength="255" required
+                    [attr.cdkFocusInitial]="precisaConsultarCobranca() ? null : ''"
+                    [(ngModel)]="motivoExclusao" [disabled]="modalOcupado() || precisaConsultarCobranca()" />
+                </label>
+              }
+            }
+            @if (formError()) {
+              <p class="form-error" role="alert">{{ formError() }}</p>
+            }
+            @if (modalOcupado()) {
+              <p role="status">{{ saving() ? 'Salvando cobrança…' : 'Consultando cobrança…' }}</p>
+            }
+            <div class="modal-actions">
+              <button #fecharCobranca type="button" class="secondary-button" [disabled]="modalOcupado()" (click)="closeModal()">
+                {{ cobrancaDesatualizada() ? 'Fechar' : 'Cancelar' }}
+              </button>
+              @if (precisaConsultarCobranca()) {
+                <button #atualizarCobranca type="button" class="primary-button" cdkFocusInitial [disabled]="modalOcupado()" (click)="consultarCobranca()">Atualizar dados da cobrança</button>
+              } @else if (!cobrancaDesatualizada()) {
+                <button type="submit" [class]="mode === 'isentarCobranca' ? 'danger-button' : 'primary-button'" [disabled]="modalOcupado()">
+                  {{ mode === 'isentarCobranca' ? 'Confirmar isenção' : 'Confirmar ajuste' }}
+                </button>
+              }
+            </div>
+          </form>
         } @else if (mode === 'delete' && selected(); as item) {
           <p class="delete-text">
             Excluir o lançamento de <strong>{{ item.membroNome }}</strong>
@@ -361,17 +413,24 @@
                 } @else if (podeCorrigirDevolucao(item)) {
                   <button type="button" class="secondary-button refund-action" (click)="openDevolucao(item, 'corrigirDevolucao')">Corrigir devolução</button>
                 }
-                @if (!devolucao && permissoes.tem('financeiro.lancamentos.editar')) {
-                <button type="button" class="icon-button" [attr.aria-label]="'Editar lançamento de ' + item.membroNome" [title]="isFromEvento(item) ? 'Gerado por evento: edite em Eventos' : 'Editar'" [disabled]="isFromEvento(item)" (click)="openEditEntry(item)">
+                @let bloqueio = motivoBloqueioLancamento(item);
+                @let podeEditar = permissoes.tem('financeiro.lancamentos.editar');
+                @let podeExcluir = permissoes.tem('financeiro.lancamentos.excluir');
+                @if (!devolucao && podeEditar) {
+                <button type="button" class="icon-button" [attr.aria-label]="'Editar lançamento de ' + item.membroNome" [title]="bloqueio || 'Editar'" [disabled]="!!bloqueio || loading()" (click)="openEditEntry(item)">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25Zm14.71-9.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.26 1.26 3.75 3.75 1.26-1.26Z"/></svg>
                 </button>
                 }
-                @if (!devolucao && permissoes.tem('financeiro.lancamentos.excluir')) {
-                <button type="button" class="icon-button danger" [attr.aria-label]="'Excluir lançamento de ' + item.membroNome" [title]="isFromEvento(item) ? 'Gerado por evento: exclua em Eventos' : 'Excluir'" [disabled]="isFromEvento(item)" (click)="openDelete(item)">
+                @if (!devolucao && podeExcluir) {
+                @let acao = isCobrancaEvento(item) ? 'Isentar cobrança de ' : 'Excluir lançamento de ';
+                <button type="button" class="icon-button danger" [attr.aria-label]="acao + item.membroNome" [title]="bloqueio || (isCobrancaEvento(item) ? 'Conceder isenção' : 'Excluir')" [disabled]="!!bloqueio || loading()" (click)="openDelete(item)">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-1 7h2v8H8v-8Zm6 0h2v8h-2v-8ZM5 7h14l-1 12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 7Z"/></svg>
                 </button>
                 }
               </div>
+              @if (!devolucao && (podeEditar || podeExcluir) && cobrancaComPagamento(item)) {
+                <small>Cobrança com pagamento. Para devolver valores, use o estorno em Eventos.</small>
+              }
             </td>
           </tr>
         }

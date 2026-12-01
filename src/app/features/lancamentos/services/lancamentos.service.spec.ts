@@ -74,6 +74,13 @@ describe('LancamentosService', () => {
     req.flush({});
   });
 
+  it('envia somente o valor no ajuste individual da cobrança', () => {
+    service.update('cobranca-ana', { valor: 200 }).subscribe();
+    const req = http.expectOne({ method: 'PUT', url: '/api/Lancamentos/cobranca-ana' });
+    expect(req.request.body).toEqual({ valor: 200 });
+    req.flush({});
+  });
+
   const devolucao: Lancamento = {
     id: 'devolucao', membroId: 'm1', membroNome: 'Guilherme', finalidade: null, descricao: null,
     categoria: 'Evento', tipoFluxo: 'Saida', valor: 252, vencimento: '2026-11-17',

@@ -183,14 +183,16 @@ describe('Permissões da rota da tesouraria', () => {
 
   afterEach(() => http.verify());
 
-  it.each([true, false])('aguarda as permissões antes de montar a tela (acesso financeiro: %s)', async autorizado => {
+  it.each([
+    ['ADM', true], ['DIR', true], ['DIRA', true], ['TES', true], ['SEC', false],
+  ] as const)('aguarda a autorização de %s ao acessar a URL direta', async (role, autorizado) => {
     const navegacao = harness.navigateByUrl('/treasury');
     const autorizacao = await vi.waitFor(() => http.expectOne('/api/Me/Permissoes'));
     expect(harness.routeNativeElement).toBeNull();
     http.expectNone(req => req.url === '/api/Lancamentos');
 
     autorizacao.flush({
-      cargo: { id: 'c1', role: 'Membro', nome: 'Membro' },
+      cargo: { id: 'c1', role, nome: role },
       permissoes: autorizado ? ['financeiro.lancamentos.consultar'] : [],
       permissoesPorDesignacao: [],
       versaoAutorizacao: 1,

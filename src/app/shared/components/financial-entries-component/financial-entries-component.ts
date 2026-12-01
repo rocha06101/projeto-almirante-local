@@ -4,7 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, OnDestroy, OnInit, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Subscription } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 
 import { StatusBadgeComponent } from '../../../features/lancamentos/components/status-badge/status-badge';
 import {
@@ -23,7 +23,8 @@ import { User as UsuarioService } from '../../../core/services/user';
 import { cabeEmWindows1252 } from '../../validators/texto-varchar';
 
 type ModalDevolucaoMode = 'registrarDevolucao' | 'corrigirDevolucao';
-type ModalMode = 'new' | 'edit' | 'view' | 'delete' | ModalDevolucaoMode;
+type ModalCobrancaMode = 'ajustarCobranca' | 'isentarCobranca';
+type ModalMode = 'new' | 'edit' | 'view' | 'delete' | ModalCobrancaMode | ModalDevolucaoMode;
 type ModalLancamentoTipo = 'unico' | 'geral';
 type ErrosDevolucao = Partial<Record<keyof DevolucaoLancamentoInput, string>>;
 
@@ -42,7 +43,10 @@ interface LancamentoForm {
 export const TODOS_OS_MEMBROS = '__todos__';
 const SEARCH_DEBOUNCE_MS = 300;
 const CONSULTAR_LANCAMENTOS = 'financeiro.lancamentos.consultar';
+const EDITAR_LANCAMENTOS = 'financeiro.lancamentos.editar';
+const EXCLUIR_LANCAMENTOS = 'financeiro.lancamentos.excluir';
 const REGISTRAR_PAGAMENTOS = 'financeiro.pagamentos.registrar';
+const COBRANCA_COM_PAGAMENTO = 'Esta cobrança já recebeu pagamento. Para devolver valores, use o estorno do participante nos detalhes do evento.';
 // Mesmo fuso de Clube:FusoHorario na configuração do backend do Almirante.
 const DATA_CIVIL_CLUBE = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
 
@@ -72,11 +76,14 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   private readonly injector = inject(Injector);
   private readonly listHeading = viewChild<ElementRef<HTMLElement>>('listHeading');
   private readonly devolucaoFocus = viewChild<ElementRef<HTMLElement>>('devolucaoFocus');
+  private readonly atualizarCobranca = viewChild<ElementRef<HTMLButtonElement>>('atualizarCobranca');
+  private readonly fecharCobranca = viewChild<ElementRef<HTMLButtonElement>>('fecharCobranca');
 
   private searchTimer?: ReturnType<typeof setTimeout>;
   private listRequest?: Subscription;
   private idempotencyKey = '';
   private readonly devolucoesAConsultar = new Set<string>();
+  private readonly cobrancasAConsultar = new Set<string>();
 
   readonly TODOS = TODOS_OS_MEMBROS;
   /** A API recusa vencimento no passado ao registrar (yyyy-MM-dd, data local). */
@@ -105,6 +112,23 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   readonly formError = signal('');
   readonly usuarios = signal<MembroResumo[]>([]);
   readonly usuariosError = signal('');
+  readonly valorCobrancaTexto = signal('');
+  readonly novoValorCobranca = computed(() => {
+    const texto = this.valorCobrancaTexto().trim();
+    if (!/^\d{1,13}(?:[.,]\d{1,2})?$/.test(texto)) return null;
+    const valor = Number(texto.replace(',', '.'));
+    return valor > 0 ? valor : null;
+  });
+  readonly consultandoCobranca = signal(false);
+  readonly precisaConsultarCobranca = signal(false);
+  readonly cobrancaDesatualizada = signal(false);
+  readonly modalCobranca = computed(() => {
+    const mode = this.modalMode();
+    return mode === 'ajustarCobranca' || mode === 'isentarCobranca' ? mode : null;
+  });
+  readonly modalOcupado = computed(() =>
+    this.saving() || this.consultandoDevolucao() || this.consultandoCobranca(),
+  );
   motivoExclusao = '';
   lancamentoAtual: LancamentoForm = this.emptyForm();
   valorDevolucaoTexto = '';
@@ -162,6 +186,10 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
         return this.selected()?.lancamentoOrigemId ? 'Detalhes da devolução' : 'Detalhes do lançamento';
       case 'delete':
         return 'Excluir lançamento';
+      case 'ajustarCobranca':
+        return 'Ajustar cobrança do evento';
+      case 'isentarCobranca':
+        return 'Conceder isenção';
       case 'registrarDevolucao':
         return 'Registrar devolução';
       case 'corrigirDevolucao':
@@ -206,6 +234,10 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
       })
       .subscribe({
         next: response => {
+          if (response.page > response.totalPages && response.totalPages >= 1) {
+            this.goToPage(response.totalPages);
+            return;
+          }
           this.items.set(response.items);
           this.total.set(response.total);
           this.totalPages.set(response.totalPages);
@@ -253,7 +285,11 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   }
 
   openEditEntry(item: Lancamento): void {
-    if (this.isFromEvento(item)) return;
+    if (this.modalOcupado() || !this.podeAlterarLancamento(item, EDITAR_LANCAMENTOS)) return;
+    if (this.isCobrancaEvento(item)) {
+      this.openCobranca('ajustarCobranca', item);
+      return;
+    }
     this.modalLancamentoTipo.set('unico');
     this.lancamentoAtual = {
       membroId: item.membroId ?? '',
@@ -278,19 +314,119 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   }
 
   openDelete(item: Lancamento): void {
-    if (this.isFromEvento(item)) return;
+    if (this.modalOcupado() || !this.podeAlterarLancamento(item, EXCLUIR_LANCAMENTOS)) return;
+    if (this.isCobrancaEvento(item)) {
+      this.openCobranca('isentarCobranca', item);
+      return;
+    }
     this.motivoExclusao = '';
     this.openModal('delete', item);
   }
 
   closeModal(): void {
-    if (this.modalDevolucaoOcupado()) return;
-    const fechandoDevolucao = !!this.modalDevolucao();
+    if (this.modalOcupado()) return;
+    const restaurarFoco = this.modalDevolucao() || this.modalCobranca();
     this.modalMode.set(null);
     this.selected.set(null);
     this.formError.set('');
     this.saving.set(false);
-    if (fechandoDevolucao) this.restaurarFocoListagem();
+    if (restaurarFoco) this.restaurarFocoListagem();
+  }
+
+  private openCobranca(mode: ModalCobrancaMode, item: Lancamento): void {
+    this.valorCobrancaTexto.set(item.valor.toFixed(2).replace('.', ','));
+    this.motivoExclusao = '';
+    this.cobrancaDesatualizada.set(false);
+    this.precisaConsultarCobranca.set(this.cobrancasAConsultar.has(item.id));
+    this.openModal(mode, item);
+  }
+
+  confirmarCobranca(): void {
+    const item = this.selected();
+    const mode = this.modalCobranca();
+    if (!item || !mode || this.modalOcupado() || this.precisaConsultarCobranca() || this.cobrancaDesatualizada()) return;
+    const ajuste = mode === 'ajustarCobranca';
+    if (!this.podeAlterarLancamento(item, ajuste ? EDITAR_LANCAMENTOS : EXCLUIR_LANCAMENTOS)) {
+      this.formError.set('Esta operação não está disponível para a cobrança ou para suas permissões atuais.');
+      return;
+    }
+
+    const valor = this.novoValorCobranca();
+    const motivo = this.motivoExclusao.trim();
+    if (ajuste && (valor === null || valor === item.valor)) {
+      this.formError.set(valor === null ? 'Informe um valor positivo com até duas casas decimais.' : 'Informe um valor diferente do atual.');
+      return;
+    }
+    if (!ajuste && (!motivo || motivo.length > 255)) {
+      this.formError.set('Informe um motivo de até 255 caracteres.');
+      return;
+    }
+
+    this.saving.set(true);
+    this.formError.set('');
+    const operacao: Observable<unknown> = ajuste
+      ? this.lancamentosService.update(item.id, { valor: valor! })
+      : this.lancamentosService.remove(item.id, motivo);
+    operacao.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.afterMutation(false);
+        this.toast.success(ajuste ? 'Valor da cobrança ajustado.' : 'Isenção concedida.');
+      },
+      error: (error: unknown) => {
+        this.saving.set(false);
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        const incerto = status === 0 || status >= 500 || (status >= 200 && status < 300);
+        const pagamento = status === 409 && (error as HttpErrorResponse).error?.codigo === 'COBRANCA_EVENTO_COM_PAGAMENTO';
+        this.formError.set(pagamento ? COBRANCA_COM_PAGAMENTO : incerto
+          ? 'A operação ficou sem confirmação. Atualize os dados da cobrança antes de tentar novamente.'
+          : this.describe(error, 'Não foi possível concluir a operação.'));
+        if (incerto || status === 409 || status === 404) {
+          this.cobrancasAConsultar.add(item.id);
+          this.precisaConsultarCobranca.set(true);
+          afterNextRender(() => this.atualizarCobranca()?.nativeElement.focus(), { injector: this.injector });
+        } else {
+          afterNextRender(() => this.fecharCobranca()?.nativeElement.focus(), { injector: this.injector });
+        }
+      },
+    });
+  }
+
+  consultarCobranca(): void {
+    const item = this.selected();
+    if (!item || !this.modalCobranca() || this.modalOcupado() || !this.precisaConsultarCobranca()) return;
+    this.consultandoCobranca.set(true);
+    this.lancamentosService.getById(item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: atual => {
+        this.selected.set(atual);
+        const pagamento = this.cobrancaComPagamento(atual);
+        this.cobrancaDesatualizada.set(pagamento || atual.valor !== item.valor || !this.isCobrancaEvento(atual));
+        this.formError.set(pagamento ? COBRANCA_COM_PAGAMENTO : this.cobrancaDesatualizada()
+          ? 'A cobrança mudou. Feche o formulário para revisar a listagem atualizada.'
+          : 'Cobrança atualizada. Revise os dados antes de confirmar.');
+        this.concluirConsultaCobranca(item.id);
+      },
+      error: (error: unknown) => {
+        this.consultandoCobranca.set(false);
+        if (error instanceof HttpErrorResponse && error.status === 404) {
+          this.cobrancaDesatualizada.set(true);
+          this.formError.set('A cobrança não está mais disponível. Consulte a listagem atualizada.');
+          this.concluirConsultaCobranca(item.id);
+          return;
+        }
+        this.formError.update(mensagem =>
+          mensagem.includes('Não foi possível atualizar os dados.')
+            ? mensagem : `${mensagem} Não foi possível atualizar os dados.`,
+        );
+      },
+    });
+  }
+
+  private concluirConsultaCobranca(id: string): void {
+    this.cobrancasAConsultar.delete(id);
+    this.precisaConsultarCobranca.set(false);
+    this.consultandoCobranca.set(false);
+    this.load();
+    afterNextRender(() => this.fecharCobranca()?.nativeElement.focus(), { injector: this.injector });
   }
 
   podeRegistrarDevolucao(item: Lancamento): boolean {
@@ -524,17 +660,16 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
       return;
     }
     const selecionado = this.selected();
-    if (selecionado && this.isFromEvento(selecionado) && ['edit', 'delete'].includes(this.modalMode() ?? '')) return;
 
     switch (this.modalMode()) {
       case 'new':
         if (this.permissoes.tem('financeiro.lancamentos.criar')) this.salvarNovo();
         return;
       case 'edit':
-        if (this.permissoes.tem('financeiro.lancamentos.editar')) this.salvarEdicao();
+        if (selecionado && this.podeAlterarLancamento(selecionado, EDITAR_LANCAMENTOS)) this.salvarEdicao();
         return;
       case 'delete':
-        if (this.permissoes.tem('financeiro.lancamentos.excluir')) this.excluir();
+        if (selecionado && this.podeAlterarLancamento(selecionado, EXCLUIR_LANCAMENTOS)) this.excluir();
         return;
       default:
         return this.closeModal();
@@ -620,6 +755,7 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   }
 
   private afterMutation(backToFirstPage: boolean): void {
+    this.saving.set(false);
     this.closeModal();
     if (backToFirstPage) {
       this.page.set(1);
@@ -646,7 +782,7 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
   }
 
   private openModal(mode: ModalMode, item: Lancamento | null): void {
-    if (this.modalDevolucaoOcupado()) return;
+    if (this.modalOcupado()) return;
     this.formError.set('');
     this.saving.set(false);
     this.selected.set(item);
@@ -684,9 +820,25 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
 
   // ---- Apresentação ------------------------------------------------------------------------
 
-  /** Lançamentos gerados por eventos só podem ser alterados em /api/Eventos. */
-  isFromEvento(item: Lancamento): boolean {
-    return !!item.eventoId || !!item.lancamentoOrigemId;
+  isCobrancaEvento(item: Lancamento): boolean {
+    return !!item.eventoId && !item.lancamentoOrigemId && item.tipoFluxo === 'Entrada';
+  }
+
+  cobrancaComPagamento(item: Lancamento): boolean {
+    return this.isCobrancaEvento(item) && (item.status === 'Pago' || !!item.dataPagamento ||
+      !!item.pagamentoRegistradoEmUtc || (item.valorPago ?? 0) > 0 || (item.valorRecebido ?? 0) > 0 ||
+      (item.valorRestante != null && item.valorRestante < item.valor));
+  }
+
+  private podeAlterarLancamento(item: Lancamento, permissao: string): boolean {
+    return this.permissoes.tem(permissao) && !item.lancamentoOrigemId &&
+      (!item.eventoId || (this.isCobrancaEvento(item) && !this.cobrancaComPagamento(item)));
+  }
+
+  motivoBloqueioLancamento(item: Lancamento): string | null {
+    if (this.cobrancaComPagamento(item)) return COBRANCA_COM_PAGAMENTO;
+    if (item.eventoId && !this.isCobrancaEvento(item)) return 'Lançamento vinculado ao evento.';
+    return null;
   }
 
   descricaoDaDevolucao(item: Lancamento): string | null {
@@ -733,15 +885,15 @@ export class FinancialEntriesComponent implements OnInit, OnDestroy {
       case 0:
         return 'Sem conexão com o servidor.';
       case 403:
-        return 'Você não tem permissão para esta operação (restrita à diretoria).';
+        return 'Você não tem permissão para esta operação.';
       case 404:
         return error.error?.title ?? 'Registro não encontrado.';
       case 409:
-        return error.error?.title ?? 'Conflito: esta operação já foi registrada com dados diferentes.';
+        return error.error?.detail ?? error.error?.title ?? 'Conflito: esta operação já foi registrada com dados diferentes.';
       case 400: {
         const errors = error.error?.errors as Record<string, string[]> | undefined;
         const first = errors ? Object.values(errors).flat()[0] : undefined;
-        return first ?? error.error?.title ?? 'Dados inválidos.';
+        return first ?? error.error?.detail ?? error.error?.title ?? 'Dados inválidos.';
       }
       default:
         return fallback;

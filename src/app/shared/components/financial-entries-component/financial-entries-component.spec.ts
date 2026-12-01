@@ -46,6 +46,10 @@ const devolucaoPaga: Lancamento = {
   ...devolucao, status: 'Pago', valorPago: 200, dataPagamento: '2026-11-18',
   devolucaoJustificativa: 'Valor acordado',
 };
+const cobrancaAna = lancamento({
+  id: 'cobranca-ana', membroNome: 'Ana', eventoId: 'ev1', categoria: 'Evento',
+  finalidade: 'Evento', descricao: 'Evento - Passeio', valor: 252, status: 'Atrasado',
+});
 
 describe('FinancialEntriesComponent', () => {
   let fixture: ComponentFixture<FinancialEntriesComponent>;
@@ -332,11 +336,159 @@ describe('FinancialEntriesComponent', () => {
     expect(service.update).toHaveBeenCalledWith('l1', expect.objectContaining({ valor: 1250.5 }));
   });
 
-  it('lançamentos de evento não podem ser editados/excluídos aqui', async () => {
-    await create(page([lancamento({ eventoId: 'ev1' })]));
+  it.each([
+    { valorPago: 80, valorRestante: 172 },
+    { valorRecebido: 80 },
+    { valorRestante: 172 },
+    { dataPagamento: '2026-11-18' },
+    { status: 'Pago' as const },
+  ])('bloqueia ajuste e isenção com evidência de pagamento %j', async dados => {
+    const item = { ...cobrancaAna, ...dados };
+    await create(page([item]));
     const buttons = host.querySelectorAll<HTMLButtonElement>('tbody .icon-button');
     expect(buttons[1].disabled).toBe(true);
     expect(buttons[2].disabled).toBe(true);
+    component.openEditEntry(item);
+    component.openDelete(item);
+    expect(component.modalMode()).toBeNull();
+    expect(host.textContent).toContain('use o estorno em Eventos');
+  });
+
+  it('ajusta só a cobrança atrasada da Ana quando outro participante pagou parcialmente', async () => {
+    const outra = { ...cobrancaAna, id: 'outra', membroNome: 'Bia', valorPago: 80 };
+    await create(page([cobrancaAna, outra]));
+    const resposta = new Subject<Lancamento>();
+    service.update.mockReturnValue(resposta);
+    const atualizada = { ...cobrancaAna, valor: 200 };
+    service.list.mockReturnValue(of({ ...page([atualizada, outra], 20), page: 2 }));
+    component.page.set(2);
+    component.selectedStatus.set('Atrasado');
+    host.querySelector<HTMLButtonElement>('button[aria-label="Editar lançamento de Ana"]')!.click();
+    component.valorCobrancaTexto.set('200,00');
+    fixture.detectChanges();
+    expect(plain(host.querySelector('[role="dialog"]')!.textContent!)).toContain('Ana · R$ 252,00 → R$ 200,00');
+
+    component.confirmarCobranca();
+    component.confirmarCobranca();
+    expect(service.update).toHaveBeenCalledExactlyOnceWith('cobranca-ana', { valor: 200 });
+    expect(component.items()).toEqual([cobrancaAna, outra]);
+    expect(toast.success).not.toHaveBeenCalled();
+    resposta.next(atualizada);
+    expect(component.items()).toEqual([atualizada, outra]);
+    expect(service.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, status: 'Atrasado' }));
+    expect(toast.success).toHaveBeenCalledOnce();
+  });
+
+  it('valida valor, permite correção após 400 e exibe a recusa de permissão do servidor', async () => {
+    await create(page([cobrancaAna]));
+    component.openEditEntry(cobrancaAna);
+    for (const valor of ['-20', '0', '200,001', '1e2', '252']) {
+      component.valorCobrancaTexto.set(valor);
+      component.confirmarCobranca();
+      expect(component.formError()).toBeTruthy();
+    }
+    expect(service.update).not.toHaveBeenCalled();
+    component.valorCobrancaTexto.set('200,01');
+    service.update.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
+      status: 400, error: { errors: { valor: ['Valor recusado.'] } },
+    }))).mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 403 })));
+    component.confirmarCobranca();
+    expect(component.formError()).toBe('Valor recusado.');
+    component.valorCobrancaTexto.set('201');
+    component.confirmarCobranca();
+    expect(component.formError()).toContain('Você não tem permissão');
+    expect(component.precisaConsultarCobranca()).toBe(false);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('cancela a isenção sem enviar e usa o motivo da confirmação uma única vez', async () => {
+    await create(page([cobrancaAna]));
+    component.openDelete(cobrancaAna);
+    fixture.detectChanges();
+    expect(plain(host.textContent!)).toContain('A inscrição de Ana no evento será mantida.');
+    component.closeModal();
+    expect(service.remove).not.toHaveBeenCalled();
+    component.openDelete(cobrancaAna);
+    component.confirmarCobranca();
+    expect(service.remove).not.toHaveBeenCalled();
+    component.motivoExclusao = ' Isenção aprovada ';
+    const resposta = new Subject<void>();
+    service.remove.mockReturnValue(resposta);
+    service.list.mockReturnValue(of(page([])));
+    component.confirmarCobranca();
+    component.confirmarCobranca();
+    component.closeModal();
+    expect(component.modalMode()).toBe('isentarCobranca');
+    expect(service.remove).toHaveBeenCalledExactlyOnceWith('cobranca-ana', 'Isenção aprovada');
+    resposta.next();
+    expect(component.items()).toEqual([]);
+    expect(toast.success).toHaveBeenCalledWith('Isenção concedida.');
+  });
+
+  it.each([
+    ['editar', 'openEditEntry'], ['excluir', 'openDelete'],
+  ] as const)('reconfere a permissão de %s ao abrir e confirmar', async (acao, abrir) => {
+    await create(page([cobrancaAna]));
+    const revogar = () => permissoes.tem.mockImplementation(chave => chave !== `financeiro.lancamentos.${acao}`);
+    revogar();
+    component[abrir](cobrancaAna);
+    expect(component.modalMode()).toBeNull();
+    permissoes.tem.mockReturnValue(true);
+    component[abrir](cobrancaAna);
+    component.valorCobrancaTexto.set('200');
+    component.motivoExclusao = 'Isenção aprovada';
+    revogar();
+    component.confirmarCobranca();
+    expect(component.formError()).toContain('permissões atuais');
+    expect(service.update).not.toHaveBeenCalled();
+    expect(service.remove).not.toHaveBeenCalled();
+  });
+
+  it('trata o pagamento ocorrido com o modal aberto e atualiza a cobrança pelo ID', async () => {
+    await create(page([cobrancaAna]));
+    const atual = { ...cobrancaAna, valorPago: 80, valorRestante: 172 };
+    service.update.mockReturnValue(throwError(() => new HttpErrorResponse({
+      status: 409, error: { codigo: 'COBRANCA_EVENTO_COM_PAGAMENTO' },
+    })));
+    service.getById.mockReturnValue(of(atual));
+    service.list.mockReturnValue(of(page([atual])));
+    component.openEditEntry(cobrancaAna);
+    component.valorCobrancaTexto.set('200');
+    component.confirmarCobranca();
+    expect(component.formError()).toContain('já recebeu pagamento');
+    expect(component.items()).toEqual([cobrancaAna]);
+    component.confirmarCobranca();
+    component.consultarCobranca();
+    expect(service.getById).toHaveBeenCalledExactlyOnceWith('cobranca-ana');
+    expect(component.items()).toEqual([atual]);
+    expect(component.cobrancaDesatualizada()).toBe(true);
+    component.confirmarCobranca();
+    expect(service.update).toHaveBeenCalledOnce();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('impede repetir uma isenção incerta até confirmar a situação, inclusive ao reabrir', async () => {
+    await create(page([cobrancaAna]));
+    service.remove.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    service.getById
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })))
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
+    component.openDelete(cobrancaAna);
+    component.motivoExclusao = 'Isenção aprovada';
+    component.confirmarCobranca();
+    component.closeModal();
+    component.openDelete(cobrancaAna);
+    component.consultarCobranca();
+    expect(component.precisaConsultarCobranca()).toBe(true);
+    component.confirmarCobranca();
+    expect(component.items()).toEqual([cobrancaAna]);
+    service.list.mockReturnValue(of(page([])));
+    component.consultarCobranca();
+    expect(component.items()).toEqual([]);
+    expect(component.formError()).toContain('não está mais disponível');
+    component.confirmarCobranca();
+    expect(service.remove).toHaveBeenCalledOnce();
+    expect(toast.success).not.toHaveBeenCalled();
   });
   it('devolução permanece Saída e exibe baixa real, sem permitir edição/exclusão avulsa', async () => {
     const item = lancamento({ eventoId: 'ev1', lancamentoOrigemId: 'original', tipoFluxo: 'Saida',

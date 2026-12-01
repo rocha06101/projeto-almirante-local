@@ -2,6 +2,7 @@ import { Component, computed, inject, model } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { PermissoesService } from '../../../core/services/permissoes';
+import { PERMISSOES_ACESSO_TESOURARIA } from '../../../core/models/permissoes.model';
 
 interface MenuItem {
   label: string;
@@ -42,7 +43,7 @@ export class SidebarComponent {
       label: 'Tesouraria',
       icon: 'wallet',
       route: '/treasury',
-      permissoes: ['financeiro.tesouraria.consultar', 'financeiro.lancamentos.consultar'],
+      permissoes: PERMISSOES_ACESSO_TESOURARIA,
     },
     {
       label: 'Eventos',

@@ -32,7 +32,16 @@ export interface EventoLancamento {
   membroId: string;
   valor: number;
   valorPago?: number | null;
+  valorAjustado?: boolean;
   status: 'Pendente' | 'Pago' | 'Atrasado';
+}
+
+export interface EventoIsencao {
+  membroId: string;
+  lancamentoId: string;
+  motivo: string;
+  isentoPorUsuarioId: string;
+  isentoEmUtc: string;
 }
 
 /** EventoDevolucaoDto: Saída separada da cobrança original, nunca editada pelo evento. */
@@ -61,11 +70,16 @@ export interface EventoDto extends EventoConteudo {
   quantidadeMembros: number;
   valorPorMembro: number;
   total: number;
+  totalEstimado?: number | null;
+  totalPago?: number | null;
+  valorAReceber?: number | null;
+  totalDevolvido?: number | null;
   ativo: boolean;
   versao: string;
   lancamentos: EventoLancamento[];
   /** Ausente em APIs anteriores à #209; não significa uma lista vazia confirmada. */
   devolucoes?: EventoDevolucao[];
+  isencoes?: EventoIsencao[];
 }
 
 export interface PeriodoEventos { dataInicial: string; dataFinal: string }

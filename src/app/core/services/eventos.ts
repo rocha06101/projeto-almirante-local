@@ -58,6 +58,7 @@ export class EventosService {
     }));
   }
   obter(id: string) {
+    // De volta à tela de Eventos, o detalhe consulta o cadastro novamente após mudanças na Tesouraria.
     return this.api.get<EventoDto>(`/Eventos/${encodeURIComponent(id)}`);
   }
   criar(conteudo: CriarEvento, chave: string) {

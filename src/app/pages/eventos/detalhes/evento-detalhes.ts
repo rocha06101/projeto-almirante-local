@@ -5,7 +5,7 @@ import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, OnCha
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Subject, auditTime, catchError, filter, finalize, map, merge, of, switchMap } from 'rxjs';
-import { EventoDto, EventoParticipante, MinhaDevolucao } from '../../../core/models/evento.model';
+import { EventoDto, EventoLancamento, EventoParticipante, MinhaDevolucao } from '../../../core/models/evento.model';
 import { EventosService } from '../../../core/services/eventos';
 import { NotificacoesService } from '../../../core/services/notificacoes';
 import { PermissoesService } from '../../../core/services/permissoes';
@@ -19,6 +19,25 @@ type OperacaoFinanceira = 'edicao' | 'estorno' | 'exclusao';
 type SituacaoFinanceira =
   | { estado: 'carregando' | 'indisponivel' | 'erro' }
   | { estado: 'pronta'; evento: EventoParticipante };
+
+const SITUACOES_COBRANCA = {
+  Pendente: { rotulo: 'Pendente', cor: 'warning' },
+  Atrasado: { rotulo: 'A pagar · Em atraso', cor: 'danger' },
+  Pago: { rotulo: 'Pagamento registrado', cor: 'neutra' },
+  integral: { rotulo: 'Pago', cor: 'success' },
+  parcial: { rotulo: 'Pago parcialmente', cor: 'info' },
+  parcialAtrasado: { rotulo: 'Parcial · Em atraso', cor: 'danger' },
+  isento: { rotulo: 'Isento', cor: 'event' },
+} as const;
+
+function situacaoCobranca(cobranca: EventoLancamento) {
+  const pago = cobranca.valorPago ?? 0;
+  if (Number.isFinite(pago) && pago > 0 && cobranca.valor > 0) {
+    if (pago >= cobranca.valor) return SITUACOES_COBRANCA.integral;
+    return cobranca.status === 'Atrasado' ? SITUACOES_COBRANCA.parcialAtrasado : SITUACOES_COBRANCA.parcial;
+  }
+  return SITUACOES_COBRANCA[cobranca.status];
+}
 
 @Component({
   selector: 'app-evento-detalhes', imports: [A11yModule, FormsModule, CurrencyPipe, NgTemplateOutlet, EventoFormulario],
@@ -50,6 +69,23 @@ export class EventoDetalhes implements OnInit, OnChanges {
     Atrasado: 'Atrasada',
   };
   readonly evento = signal<EventoDto | null>(null);
+  readonly participantes = computed(() => {
+    const evento = this.evento();
+    if (!evento) return [];
+
+    const inscritos = new Set(evento.membros);
+    return this.participantesComHistorico().map(id => {
+      const cobrancas = evento.lancamentos.filter(l => l.membroId === id).map(l => ({
+        ...l, situacao: situacaoCobranca(l),
+      }));
+      const isencoes = (evento.isencoes ?? []).filter(i => i.membroId === id);
+      return {
+        id, inscrito: inscritos.has(id), cobrancas, isencoes,
+        devolucoes: (evento.devolucoes ?? []).filter(d => d.membroId === id),
+        situacao: isencoes.length ? SITUACOES_COBRANCA.isento : cobrancas.length === 1 ? cobrancas[0].situacao : null,
+      };
+    });
+  });
   readonly relacionados = signal<EventoDto[]>([]);
   readonly nomes = signal<Record<string, string>>({});
   readonly carregando = signal(false);
@@ -166,7 +202,12 @@ export class EventoDetalhes implements OnInit, OnChanges {
   }
   participantesComHistorico(): string[] {
     const e = this.evento();
-    return e ? [...new Set([...e.membros, ...e.lancamentos.map(l => l.membroId), ...(e.devolucoes ?? []).map(d => d.membroId)])] : [];
+    return e ? [...new Set([
+      ...e.membros,
+      ...e.lancamentos.map(l => l.membroId),
+      ...(e.devolucoes ?? []).map(d => d.membroId),
+      ...(e.isencoes ?? []).map(i => i.membroId),
+    ])] : [];
   }
   podeEstornar(membroId: string): boolean {
     const e = this.evento();

@@ -18,10 +18,11 @@ export interface Lancamento {
   /** Data (sem hora) no formato yyyy-MM-dd. */
   vencimento: string;
   status: LancamentoStatus;
-  /** Presente quando o lançamento foi gerado por um evento (edição só por /api/Eventos). */
+  /** Identifica o cadastro que gerou a cobrança ou devolução. */
   eventoId?: string | null;
   dataPagamento?: string | null;
   valorPago?: number | null;
+  valorRecebido?: number | null;
   valorRestante?: number | null;
   pagamentoRegistradoEmUtc?: string | null;
   /** Identifica uma devolução de evento e referencia o pagamento original. */

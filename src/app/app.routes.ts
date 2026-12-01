@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth-guard';
 import { LayoutComponent } from './shared/layouts/layout/layout';
 import { permissaoGuard } from './core/guards/permissao-guard';
+import { PERMISSOES_ACESSO_TESOURARIA } from './core/models/permissoes.model';
 import type { DocumentoEditor } from './pages/secretaria/documento-editor';
 
 export const routes: Routes = [
@@ -114,7 +115,7 @@ export const routes: Routes = [
       {
         path: 'treasury',
         canActivate: [permissaoGuard],
-        data: { permissoes: ['financeiro.tesouraria.consultar', 'financeiro.lancamentos.consultar'] },
+        data: { permissoes: PERMISSOES_ACESSO_TESOURARIA },
         loadComponent: () =>
           import('./pages/treasury/treasury')
             .then(m => m.Treasury),

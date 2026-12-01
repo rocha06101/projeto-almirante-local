@@ -239,7 +239,9 @@ async function homologar(
     expect(atual.lancamentos.find(l => l.id === origem)).toMatchObject({ status: 'Pago', valor: 100 });
     expect(atual.devolucoes).toEqual([]);
     await abrir(atual);
-    await expect(dialogo.getByText(/Valor original da cobrança:.*Pago/)).toBeVisible();
+    const participante = dialogo.locator('.participants li').filter({ hasText: nome('ANA') });
+    await expect(participante.getByText('Pago', { exact: true })).toBeVisible();
+    await expect(participante.getByText(/Valor original da cobrança:.*100,00/)).toBeVisible();
   });
 
   await test.step('B | redução após pagamento parcial devolve só o excedente pago', async () => {

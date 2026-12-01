@@ -58,23 +58,62 @@
               <div><dt>Custo padrão por participante</dt><dd>{{ e.valorPorMembro | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
             </dl>
             <ng-container [ngTemplateOutlet]="situacaoFinanceira" />
-            <p class="total">Total deste cadastro <strong>{{ e.total | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong></p>
+            <dl class="total" aria-label="Totais deste cadastro">
+              <div><dt>Total estimado deste cadastro</dt><dd>{{ (e.totalEstimado ?? e.total) | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+              <div><dt>Total pago</dt><dd>{{ e.totalPago == null ? 'Não informado' : (e.totalPago | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+              <div><dt>Valor a receber</dt><dd>{{ e.valorAReceber == null ? 'Não informado' : (e.valorAReceber | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+              @if (e.totalDevolvido != null) {
+                <div><dt>Total devolvido</dt><dd>{{ e.totalDevolvido | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+              }
+            </dl>
             <h4>Participantes e lançamentos</h4>
             <ul class="participants">
-              @for (membro of participantesComHistorico(); track membro) {
-                <li><strong>{{ nomeMembro(membro) }}</strong><small>Participante: {{ membro }}{{ e.membros.includes(membro) ? '' : ' · Removido do evento (histórico)' }}</small>
-                  @for (l of e.lancamentos; track l.id) { @if (l.membroId === membro) { <span>Valor original da cobrança: {{ l.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }} · {{ l.status }}</span><small>Lançamento {{ l.id }}</small> } }
-                  @for (d of e.devolucoes ?? []; track d.id) { @if (d.membroId === membro) {
+              @for (participante of participantes(); track participante.id) {
+                @let nome = nomeMembro(participante.id);
+                <li [attr.data-situacao]="participante.situacao?.cor">
+                  <div class="participant-heading">
+                    <strong>{{ nome }}</strong>
+                    @if (participante.situacao; as situacao) {
+                      <span class="participant-status" [attr.data-situacao]="situacao.cor">{{ situacao.rotulo }}</span>
+                    }
+                  </div>
+                  @if (!participante.inscrito) { <small>Removido do evento (histórico)</small> }
+                  @for (cobranca of participante.cobrancas; track cobranca.id) {
+                    <div class="participant-charge">
+                      <span>{{ cobranca.valorAjustado ? 'Valor ajustado da cobrança' : 'Valor original da cobrança' }}:
+                        <strong>{{ cobranca.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong>
+                      </span>
+                      @if (participante.cobrancas.length > 1 || participante.isencoes.length) {
+                        <span class="participant-status" [attr.data-situacao]="cobranca.situacao.cor">{{ cobranca.situacao.rotulo }}</span>
+                      }
+                    </div>
+                  }
+                  @for (isencao of participante.isencoes; track isencao.lancamentoId) {
+                    <span><strong>Motivo da isenção:</strong> {{ isencao.motivo }}</span>
+                  }
+                  @for (d of participante.devolucoes; track d.id) {
                     <div class="notice"><strong>Devolução · {{ d.status === 'Pago' ? 'Concluída' : 'Pendente de processamento' }}</strong>
                       <span>Valor esperado: {{ d.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
                       @if (d.valorDevolvido !== null) { <span>Valor devolvido: {{ d.valorDevolvido | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span> }
                       @if (d.dataDevolucao) { <span>Data da devolução: {{ formatarData(d.dataDevolucao) }}</span> }
                       @if (d.motivo) { <span>Motivo: {{ d.motivo }}</span> }
                       @if (d.justificativa) { <span>Justificativa da baixa: {{ d.justificativa }}</span> }
-                      <small>Devolução {{ d.id }} · Cobrança de origem {{ d.lancamentoOrigemId }}</small>
                     </div>
-                  } }
-                  @if (podeEstornar(membro)) { <button type="button" [attr.data-estorno]="membro" [disabled]="ocupado() || conflito() || incerto()" (click)="pedirEstorno(membro)">Solicitar estorno de {{ nomeMembro(membro) }}</button> }
+                  }
+                  @if (podeEstornar(participante.id)) { <button type="button" [attr.data-estorno]="participante.id" [disabled]="ocupado() || conflito() || incerto()" (click)="pedirEstorno(participante.id)">Solicitar estorno de {{ nome }}</button> }
+                  <details class="participant-technical">
+                    <summary>Detalhes técnicos</summary>
+                    <small>Participante: {{ participante.id }}</small>
+                    @for (cobranca of participante.cobrancas; track cobranca.id) {
+                      <small>Lançamento: {{ cobranca.id }}</small>
+                    }
+                    @for (isencao of participante.isencoes; track isencao.lancamentoId) {
+                      <small>Lançamento isento: {{ isencao.lancamentoId }}</small>
+                    }
+                    @for (d of participante.devolucoes; track d.id) {
+                      <small>Devolução: {{ d.id }} · Cobrança de origem: {{ d.lancamentoOrigemId }}</small>
+                    }
+                  </details>
                 </li>
               }
             </ul>

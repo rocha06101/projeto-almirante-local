@@ -10,3 +10,5 @@ export interface MinhasPermissoes {
   permissoesPorDesignacao: string[];
   versaoAutorizacao: number;
 }
+
+export const PERMISSOES_ACESSO_TESOURARIA = ['financeiro.tesouraria.consultar', 'financeiro.lancamentos.consultar'];

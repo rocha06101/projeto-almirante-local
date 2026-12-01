@@ -4,7 +4,7 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HubConnection, HubConnectionBuilder, HubConnectionState } from '@microsoft/signalr';
 import { EMPTY, Subject, throwError } from 'rxjs';
-import { EventoDto, EventoParticipante, MinhaDevolucao } from '../../../core/models/evento.model';
+import { EventoDto, EventoLancamento, EventoParticipante, MinhaDevolucao } from '../../../core/models/evento.model';
 import { AuthService } from '../../../core/services/auth';
 import { EventosService } from '../../../core/services/eventos';
 import { NotificacoesService } from '../../../core/services/notificacoes';
@@ -48,6 +48,33 @@ describe('Detalhes: exclusão e carregamento atual', () => {
     c.modo = edicao ? 'editar' : 'criar';
     return f;
   }
+  it.each([
+    ['Pendente', undefined, 'Pendente', 'warning'],
+    ['Atrasado', null, 'A pagar · Em atraso', 'danger'],
+    ['Pago', 5, 'Pago', 'success'],
+    ['Pendente', 2, 'Pago parcialmente', 'info'],
+    ['Atrasado', 2, 'Parcial · Em atraso', 'danger'],
+    ['Pago', 2, 'Pago parcialmente', 'info'],
+    ['Pago', null, 'Pagamento registrado', 'neutra'],
+  ] as const)('apresenta %s com valorPago %s como %s', (status, valorPago, rotulo, cor) => {
+    const c = detalhes();
+    const cobranca: EventoLancamento = { ...evento.lancamentos[0], status, valorPago };
+    c.evento.set({ ...evento, lancamentos: [cobranca], totalPago: 120 });
+    expect(c.participantes()[0].situacao).toEqual({ rotulo, cor });
+  });
+  it('usa a isenção explícita e preserva inscritos gratuitos e históricos de devolução', () => {
+    const c = detalhes();
+    const isencao = { membroId: 'm2', lancamentoId: 'l2', motivo: 'pq sim',
+      isentoPorUsuarioId: 'admin', isentoEmUtc: '2026-11-17T12:00:00Z' };
+    const devolucaoHistorica = { ...devolucao('Pago'), membroId: 'm3' };
+    c.evento.set({ ...evento, membros: ['m1', 'm2'], lancamentos: [], valorPorMembro: 0, isencoes: [isencao],
+      devolucoes: [devolucaoHistorica] });
+    expect(c.participantes()).toMatchObject([
+      { id: 'm1', inscrito: true, situacao: null },
+      { id: 'm2', inscrito: true, situacao: { rotulo: 'Isento', cor: 'event' }, isencoes: [isencao] },
+      { id: 'm3', inscrito: false, situacao: null, devolucoes: [devolucaoHistorica] },
+    ]);
+  });
   it('fecha detalhes e formulário intacto sem confirmação nem mutações', () => {
     const c = detalhes(), fechar = vi.fn(); c.fechar.subscribe(fechar);
     c.sair(); expect(fechar).toHaveBeenCalledOnce();

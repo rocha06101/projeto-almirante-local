@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import { mockApi, measureOverflow } from './support';
 import type { EventoDto, EventoParticipante } from '../src/app/core/models/evento.model';
+import type { Lancamento } from '../src/app/features/lancamentos/models/lancamento.model';
 
 const hoje = '2026-11-17';
 const m1 = '10000000-0000-4000-8000-000000000001';
@@ -86,6 +87,183 @@ async function detalhes(page: Page) {
   await page.locator('.upcoming-card').first().click();
   await page.locator('.upcoming-card').first().click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'Evento — Igreja' })).toBeVisible();
+}
+
+for (const tema of ['light', 'dark'] as const) {
+  test(`situação financeira dos participantes no tema ${tema}`, async ({ page }, info) => {
+    const mobile = tema === 'dark';
+    await page.setViewportSize({ width: mobile ? 320 : 1280, height: 750 });
+    await page.addInitScript(tema => localStorage.setItem('app-theme', tema), tema);
+    const estado = await preparar(page);
+    const nomes = ['Victor', 'Paôlla', 'Bruno', 'Elisa', 'Clara Vitória Nascimento Albuquerque', 'Miguel'];
+    const membros = [m1, m2, m3, 'elisa', 'clara', 'miguel'];
+    await page.route('**/api/Membros', route => route.fulfill({ json: membros.map((id, i) => ({
+      id, nome: nomes[i], cargo: 'Desbravador', role: 'DS',
+    })) }));
+
+    const [principal, pagamentos, gratuito] = estado.eventos;
+    Object.assign(principal, {
+      lancamentos: [{ id: 'cobranca-victor', membroId: m1, valor: 50, status: 'Pendente' }],
+      isencoes: [{ membroId: m2, lancamentoId: 'cobranca-paolla', motivo: 'pq sim',
+        isentoPorUsuarioId: 'administrador', isentoEmUtc: '2026-11-17T12:00:00Z' }],
+      totalEstimado: 50, totalPago: 0, valorAReceber: 50,
+    });
+    Object.assign(pagamentos, {
+      membros: membros.slice(2), quantidadeMembros: 4,
+      lancamentos: [
+        { id: 'cobranca-bruno', membroId: m3, valor: 50, status: 'Atrasado', valorAjustado: true },
+        { id: 'cobranca-elisa', membroId: 'elisa', valor: 50, status: 'Pago', valorPago: 50 },
+        { id: 'cobranca-clara', membroId: 'clara', valor: 50, status: 'Pendente', valorPago: 10 },
+        { id: 'cobranca-miguel', membroId: 'miguel', valor: 50, status: 'Atrasado', valorPago: 15 },
+      ],
+      devolucoes: [{ id: 'dev-elisa', membroId: 'elisa', lancamentoOrigemId: 'cobranca-elisa', valor: 5,
+        vencimento: hoje, status: 'Pago', valorDevolvido: 5, dataDevolucao: hoje, motivo: 'Ajuste', justificativa: null }],
+    });
+    Object.assign(gratuito, { valorPorMembro: 0, total: 0, lancamentos: [] });
+    estado.eventos = [principal, pagamentos, gratuito];
+
+    await abrir(page);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', tema);
+    await detalhes(page);
+    const dialogo = page.getByRole('dialog');
+    const lista = dialogo.locator('.participants');
+    const cores = mobile
+      ? { azul: 'rgb(125, 211, 252)', ambar: 'rgb(252, 211, 77)', vermelho: 'rgb(252, 165, 165)', verde: 'rgb(134, 239, 172)', lilas: 'rgb(221, 199, 255)' }
+      : { azul: 'rgb(3, 105, 161)', ambar: 'rgb(180, 83, 9)', vermelho: 'rgb(220, 38, 38)', verde: 'rgb(21, 128, 61)', lilas: 'rgb(151, 115, 214)' };
+    const linha = (nome: string) => lista.locator('li').filter({ has: page.getByText(nome, { exact: true }) });
+    const conferirLinha = async (nome: string, rotulo: string, cor: string) => {
+      const item = linha(nome);
+      await expect(item.locator('.participant-status')).toHaveText(rotulo);
+      await expect(item).toHaveCSS('border-left-width', '3px');
+      await expect(item).toHaveCSS('border-left-color', cor);
+      await expect(item).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    };
+    await expect(lista.locator('li')).toHaveCount(2);
+    await conferirLinha(nomes[0], 'Pendente', cores.ambar);
+    await conferirLinha(nomes[1], 'Isento', cores.lilas);
+    await expect(linha(nomes[0])).toContainText(/Valor original da cobrança:.*50,00/);
+    await expect(linha(nomes[1])).toContainText('Motivo da isenção: pq sim');
+    await expect(dialogo.locator('.total > div').filter({ hasText: 'Valor a receber' })).toContainText('50,00');
+    await expect(dialogo.locator('.total > div').filter({ hasText: 'Total pago' })).toContainText('R$ 0,00');
+    await lista.screenshot({ path: info.outputPath(`victor-paolla-${tema}.png`) });
+    await linha(nomes[0]).getByText('Detalhes técnicos').press('Enter');
+    await expect(linha(nomes[0]).getByText('Lançamento: cobranca-victor')).toBeVisible();
+
+    const abrirOutro = async (e: EventoDto) => {
+      await dialogo.getByRole('button', { name: 'Fechar detalhes' }).click();
+      const card = page.locator('.upcoming-card').filter({ hasText: e.titulo! });
+      await card.click();
+      await card.click();
+      await expect(dialogo.getByRole('heading', { name: e.titulo })).toBeVisible();
+    };
+    await abrirOutro(pagamentos);
+    await conferirLinha(nomes[2], 'A pagar · Em atraso', cores.vermelho);
+    await conferirLinha(nomes[3], 'Pago', cores.verde);
+    await conferirLinha(nomes[4], 'Pago parcialmente', cores.azul);
+    await conferirLinha(nomes[5], 'Parcial · Em atraso', cores.vermelho);
+    await expect(linha(nomes[2])).toContainText(/Valor ajustado da cobrança:.*50,00/);
+    await expect(linha(nomes[3]).getByText('Devolução · Concluída')).toBeVisible();
+    await expect(linha(nomes[3]).getByRole('button', { name: 'Solicitar estorno de Elisa' })).toBeVisible();
+    if (mobile) {
+      expect(await linha(nomes[4]).locator('.participant-heading').evaluate(el => {
+        const [nome, selo] = Array.from(el.children);
+        return selo.getBoundingClientRect().top >= nome.getBoundingClientRect().bottom;
+      })).toBe(true);
+      expect(await dialogo.locator('.dialog-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await abrirOutro(gratuito);
+    await expect(lista.locator('li')).toHaveCount(2);
+    await expect(lista.locator('.participant-status')).toHaveCount(0);
+  });
+}
+
+for (const isencao of [false, true]) {
+  test(`#224 | ${isencao ? 'isenção' : 'ajuste'} atualiza o cadastro ao voltar da Tesouraria`, async ({ page }) => {
+    const estado = await preparar(page, [...permissoes, 'financeiro.lancamentos.consultar',
+      'financeiro.lancamentos.editar', 'financeiro.lancamentos.excluir']);
+    const evento = estado.eventos[0];
+    const membros = [m1, m2, ...Array.from({ length: 8 }, (_, index) => `outro-${index}`)];
+    let cobrancas: Lancamento[] = membros.map((membroId, index) => ({
+      id: `l224-${index}`, membroId, membroNome: index === 0 ? 'Ana Silva' : `Participante ${index + 1}`,
+      eventoId: evento.id, categoria: 'Evento', tipoFluxo: 'Entrada', finalidade: 'Evento',
+      descricao: evento.titulo!, valor: 252, status: 'Atrasado', vencimento: '2026-11-16',
+      valorPago: index === 1 && !isencao ? 80 : null,
+    }));
+    const pago = isencao ? 0 : 80;
+    Object.assign(evento, {
+      membros, quantidadeMembros: 10, itensAdicionais: [{ titulo: 'Ingresso', valor: 52 }],
+      valorPorMembro: 252, total: 2520, totalEstimado: 2520, totalPago: pago,
+      valorAReceber: 2520 - pago, totalDevolvido: 0,
+      lancamentos: cobrancas,
+    });
+    estado.eventos.push({
+      ...novo(11, hoje, 'Cadastro gratuito'), eventoGrupoId: evento.eventoGrupoId,
+      membros: ['cadastro-gratuito-1', 'cadastro-gratuito-2'],
+      eventoReferenciaId: evento.id, totalEstimado: 0, totalPago: 0, valorAReceber: 0,
+      valorPorMembro: 0, total: 0, lancamentos: [],
+    });
+    const mutacoes: { metodo: string; id: string; corpo: unknown }[] = [];
+    await page.route('**/api/Lancamentos**', async route => {
+      const req = route.request();
+      if (req.method() === 'GET') {
+        return route.fulfill({ json: { items: cobrancas, page: 1, pageSize: 10, total: cobrancas.length, totalPages: 1 } });
+      }
+      mutacoes.push({ metodo: req.method(), id: new URL(req.url()).pathname.split('/').at(-1)!, corpo: req.postDataJSON() });
+      const ana = { ...cobrancas[0], valor: 200, valorAjustado: true };
+      cobrancas = isencao ? cobrancas.slice(1) : [ana, ...cobrancas.slice(1)];
+      const totalEstimado = isencao ? 2268 : 2468;
+      Object.assign(evento, {
+        totalEstimado, valorAReceber: totalEstimado - pago, lancamentos: cobrancas,
+        ...(isencao ? { isencoes: [{ membroId: m1, lancamentoId: 'l224-0', motivo: 'Isenção aprovada' }] } : {}),
+      });
+      return isencao ? route.fulfill({ status: 204 }) : route.fulfill({ json: ana });
+    });
+    await abrir(page);
+    const painel = page.getByRole('dialog');
+    const totais = painel.locator('.total > div');
+    const eventoPrincipal = page.locator('.upcoming-card').filter({ hasText: evento.titulo! });
+    const abrirCadastro = async () => {
+      await eventoPrincipal.click();
+      await eventoPrincipal.click();
+      await expect(painel.getByRole('heading', { name: evento.titulo })).toBeVisible();
+    };
+    await abrirCadastro();
+    await expect(painel.locator('.total')).toContainText('2.520,00');
+    await painel.getByRole('button', { name: 'Fechar detalhes', exact: true }).click();
+    const menu = page.getByRole('navigation', { name: 'Navegação principal' });
+    await menu.locator('a[href="/treasury"]').click();
+    const acao = page.getByRole('button', { name: isencao ? 'Isentar cobrança de Ana Silva' : 'Editar lançamento de Ana Silva' });
+    await page.setViewportSize({ width: 320, height: 650 });
+    await acao.click();
+    const campo = painel.getByLabel(isencao ? 'Motivo da isenção' : 'Novo valor (R$)');
+    await expect(campo).toBeFocused();
+    await campo.press('Escape');
+    await expect(acao).toBeFocused();
+    expect(mutacoes).toHaveLength(0);
+    await acao.click();
+    await campo.fill(isencao ? 'Isenção aprovada' : '200,00');
+    if (!isencao) await expect(painel).toContainText('252,00 →');
+    expect(await painel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await campo.press('Enter');
+    await expect(painel).toHaveCount(0);
+    expect(mutacoes).toEqual([{
+      metodo: isencao ? 'DELETE' : 'PUT', id: 'l224-0',
+      corpo: isencao ? { motivo: 'Isenção aprovada' } : { valor: 200 },
+    }]);
+    await expect(page.locator('tbody tr').filter({ hasText: '252,00' })).toHaveCount(9);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await menu.locator('a[href="/eventos"]').click();
+    await abrirCadastro();
+    await expect(totais.filter({ hasText: 'Total estimado deste cadastro' })).toContainText(isencao ? '2.268,00' : '2.468,00');
+    await expect(totais.filter({ hasText: 'Total pago' })).toContainText(isencao ? '0,00' : '80,00');
+    await expect(totais.filter({ hasText: 'Valor a receber' })).toContainText(isencao ? '2.268,00' : '2.388,00');
+    await expect(totais.filter({ hasText: 'Total devolvido' })).toContainText('0,00');
+    await expect(painel.getByText('Ingresso', { exact: true })).toBeVisible();
+    if (isencao) await expect(painel.getByText('Motivo da isenção: Isenção aprovada')).toBeVisible();
+    await painel.getByRole('button', { name: /2 participantes/ }).click();
+    await expect(painel.getByRole('heading', { name: 'Evento — Cadastro gratuito' })).toBeVisible();
+    await expect(totais.filter({ hasText: 'Total estimado deste cadastro' })).toContainText('0,00');
+  });
 }
 async function abrirCadastro(page: Page) {
   const dia = page.getByRole('button', { name: '19 de novembro de 2026', exact: true });
@@ -406,6 +584,8 @@ test('bloqueios financeiros e grupos preservam cadastros individuais', async ({ 
   await expect(page.getByRole('button', { name: 'Excluir evento', exact: true })).toBeDisabled();
   await expect(page.getByText('Cadastros do mesmo passeio', { exact: true })).toBeVisible();
   await expect(page.locator('.total')).toContainText('50,00');
+  await expect(page.locator('.total > div').filter({ hasText: 'Total pago' })).toContainText('Não informado');
+  await expect(page.locator('.total > div').filter({ hasText: 'Valor a receber' })).toContainText('Não informado');
   await page.getByRole('button', { name: 'Editar evento' }).click();
   for (const label of ['Data', 'Local']) await expect(page.getByLabel(label, { exact: true })).toBeDisabled();
   for (const label of ['Seguro', 'Seguro (R$)']) await expect(page.getByLabel(label, { exact: true })).toBeEnabled();

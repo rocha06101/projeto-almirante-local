@@ -1,6 +1,8 @@
-import { Component, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { SectionsComponent } from '../../shared/components/sections/sections';
+import { PERMISSOES_ACESSO_TESOURARIA } from '../../core/models/permissoes.model';
+import { PermissoesService } from '../../core/services/permissoes';
 
 interface DashboardCard {
   title: string;
@@ -18,6 +20,11 @@ interface DashboardCard {
   styleUrl: './home.scss',
 })
 export class Home {
+  private readonly permissoes = inject(PermissoesService);
+  readonly podeAcessarTesouraria = computed(() =>
+    PERMISSOES_ACESSO_TESOURARIA.some(chave => this.permissoes.tem(chave)),
+  );
+
   dashboardCards = signal<DashboardCard[]>([
     {
       title: 'Total de Desbravadores',

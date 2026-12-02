@@ -11,6 +11,7 @@ export interface EventoConteudo {
   alimentacao: { individual: boolean; valor: number };
   seguroObrigatorio: number;
   membros: string[];
+  /** Ausente em registros anteriores à #225; quando presente, representa a composição completa. */
   itensAdicionais?: EventoItemAdicional[];
 }
 

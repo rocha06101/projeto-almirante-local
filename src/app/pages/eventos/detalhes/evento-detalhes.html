@@ -1,6 +1,6 @@
 <div class="backdrop" (click)="cliqueBackdrop($event)">
   <section class="event-dialog" role="dialog" aria-modal="true" aria-labelledby="evento-dialog-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" [attr.aria-busy]="carregando() || ocupado()">
-    <header><h2 id="evento-dialog-title">{{ modo === 'criar' ? 'Novo evento' : modo === 'editar' ? 'Editar evento' : modo === 'excluir' ? 'Excluir evento' : modo === 'estornar' ? 'Estorno de participante' : 'Detalhes do evento' }}</h2>
+    <header><h2 id="evento-dialog-title">{{ tituloFicha() || (modo === 'criar' ? 'Novo evento' : modo === 'editar' ? 'Editar evento' : modo === 'excluir' ? 'Excluir evento' : modo === 'estornar' ? 'Estorno de participante' : 'Detalhes do evento') }}</h2>
       <button type="button" class="close-button" aria-label="Fechar detalhes" cdkFocusInitial [disabled]="ocupado()" (click)="sair()">×</button>
     </header>
     <div class="dialog-body" #dialogBody>
@@ -16,7 +16,18 @@
         </section>
       }
       <div [hidden]="!!descarte">
-      @if (carregando()) { <p role="status">Carregando detalhes…</p> }
+      @if (fichaParticipanteId(); as participanteId) {
+        @if (evento(); as e) {
+          @if (fichaFinanceiraParticipante(participanteId); as participante) {
+            <app-evento-participante-financeiro [evento]="e" [participante]="participante"
+              (voltar)="fecharFichaFinanceira()" (atualizado)="carregar()" />
+          } @else {
+            <p class="feedback" role="alert">A ficha financeira deste participante não está disponível.</p>
+            <button type="button" (click)="fecharFichaFinanceira()">Voltar aos participantes</button>
+          }
+        } @else if (carregando()) { <p role="status">Atualizando a ficha financeira…</p> }
+      }
+      @else if (carregando()) { <p role="status">Carregando detalhes…</p> }
       @else if (modo === 'criar' || modo === 'editar') {
         <app-evento-formulario [evento]="modo === 'editar' ? evento() : null" [data]="data" [dataMinima]="dataMinima"
           [grupoCompartilhado]="relacionados().length > 1" (salvo)="salvo($event)" (ocupacao)="ocupado.set($event)"
@@ -70,27 +81,30 @@
             <ul class="participants">
               @for (participante of participantes(); track participante.id) {
                 @let nome = nomeMembro(participante.id);
-                <li [attr.data-situacao]="participante.situacao?.cor">
-                  <div class="participant-heading">
-                    <strong>{{ nome }}</strong>
+                <li class="participant-card-container" [attr.data-situacao]="participante.situacao?.cor">
+                  <button type="button" class="participant-card" [attr.aria-label]="'Abrir ficha financeira de ' + nome"
+                    [disabled]="ocupado() || incerto() || conflito()" (click)="abrirFichaFinanceira(participante.id)">
+                    <span class="participant-heading">
+                      <strong>{{ nome }}</strong>
                     @if (participante.situacao; as situacao) {
                       <span class="participant-status" [attr.data-situacao]="situacao.cor">{{ situacao.rotulo }}</span>
                     }
-                  </div>
-                  @if (!participante.inscrito) { <small>Removido do evento (histórico)</small> }
+                    </span>
+                    @if (!participante.inscrito) { <small>Removido do evento (histórico)</small> }
                   @for (cobranca of participante.cobrancas; track cobranca.id) {
-                    <div class="participant-charge">
+                    <span class="participant-charge">
                       <span>{{ cobranca.valorAjustado ? 'Valor ajustado da cobrança' : 'Valor original da cobrança' }}:
                         <strong>{{ cobranca.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong>
                       </span>
                       @if (participante.cobrancas.length > 1 || participante.isencoes.length) {
                         <span class="participant-status" [attr.data-situacao]="cobranca.situacao.cor">{{ cobranca.situacao.rotulo }}</span>
                       }
-                    </div>
+                    </span>
                   }
                   @for (isencao of participante.isencoes; track isencao.lancamentoId) {
                     <span><strong>Motivo da isenção:</strong> {{ isencao.motivo }}</span>
                   }
+                  </button>
                   @for (d of participante.devolucoes; track d.id) {
                     <div class="notice"><strong>Devolução · {{ d.status === 'Pago' ? 'Concluída' : 'Pendente de processamento' }}</strong>
                       <span>Valor esperado: {{ d.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>

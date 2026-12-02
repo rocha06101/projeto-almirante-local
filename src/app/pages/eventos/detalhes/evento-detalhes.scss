@@ -15,7 +15,7 @@ dt { overflow-wrap: anywhere; font-weight: 400; color: light-dark(#79728b, var(-
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 10px 0 10px 12px;
+  padding: 0;
   border-inline-start: 3px solid var(--participant-status-color, transparent);
   border-bottom: 1px solid light-dark(#eeeaf3, var(--theme-border));
   font-size: 13px;
@@ -29,6 +29,26 @@ dt { overflow-wrap: anywhere; font-weight: 400; color: light-dark(#79728b, var(-
   row-gap: 4px;
 }
 .participant-heading > strong { font-size: 14px; }
+.participant-card {
+  display: flex;
+  width: 100%;
+  min-height: 72px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  font-size: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.participant-card:hover { background: light-dark(#f7f3fb, var(--theme-event-surface)); }
+.participant-card:focus-visible { outline: 3px solid #9773d6; outline-offset: 2px; }
+.participant-card:disabled { opacity: 1; cursor: default; }
+.participant-card:disabled:hover { background: transparent; }
 .participant-status {
   color: var(--participant-status-color, var(--theme-text-muted));
   border: 1px solid currentColor;
@@ -66,7 +86,10 @@ label { display: flex; flex-direction: column; gap: 8px; font-size: 13px; margin
   overflow-wrap: anywhere;
 }
 .participants .notice { display: flex; flex-direction: column; gap: 4px; }
-.participants button { align-self: flex-start; margin-top: 8px; }
+.participants button:not(.participant-card) { align-self: flex-start; margin: 8px 0 8px 12px; }
+.legacy-summary { display: grid; gap: 12px; }
+.legacy-summary h4 { margin: 4px 0 0; }
+.legacy-summary .summary { margin: 0; }
 
 .situacao-financeira {
   margin: 16px 0;

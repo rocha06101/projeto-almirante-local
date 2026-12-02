@@ -1,7 +1,11 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { map } from 'rxjs';
 import { ApiService } from './api';
-import { CriarEvento, EditarEvento, EstornarParticipante, EventoDto, EventoParticipante, EventosResponse, MeusEventosResponse, MinhaDevolucao, PeriodoEventos } from '../models/evento.model';
+import {
+  AjusteParticipanteInput, AjusteParticipanteResponse, CriarEvento, EditarEvento, EstornarParticipante,
+  EventoDto, EventoParticipante, EventosResponse, MeusEventosResponse, MinhaDevolucao, PeriodoEventos,
+  RecebimentosEvento, RegistrarRecebimentoInput, RegistrarRecebimentoResponse,
+} from '../models/evento.model';
 
 function dataCivilValida(valor: unknown): boolean {
   if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
@@ -36,6 +40,42 @@ function itensAdicionaisValidos(itens: unknown): boolean {
       Number.isFinite((item as { valor: number }).valor) &&
       (item as { valor: number }).valor > 0 &&
       Number.isSafeInteger(Math.round((item as { valor: number }).valor * 100))));
+}
+
+function ajusteParticipanteValido(resposta: AjusteParticipanteResponse): boolean {
+  return !!resposta && typeof resposta.confirmado === 'boolean' &&
+    typeof resposta.versao === 'string' && !!resposta.participante &&
+    typeof resposta.participante.participanteId === 'string' &&
+    Number.isFinite(resposta.participante.valor) &&
+    Number.isFinite(resposta.participante.recebido) &&
+    Number.isFinite(resposta.participante.saldo) &&
+    Number.isFinite(resposta.participante.credito) &&
+    Array.isArray(resposta.participante.parcelas) && resposta.participante.parcelas.every(item =>
+      typeof item.itemId === 'string' && typeof item.titulo === 'string' &&
+      Number.isFinite(item.valor) && Number.isFinite(item.recebido) && Number.isFinite(item.saldo)) &&
+    Array.isArray(resposta.participante.extras) && resposta.participante.extras.every(item =>
+      typeof item.id === 'string' && typeof item.titulo === 'string' &&
+      Number.isFinite(item.valor) && Number.isFinite(item.recebido) && Number.isFinite(item.saldo)) &&
+    Array.isArray(resposta.impactos) && resposta.impactos.every(item =>
+      typeof item.participanteId === 'string' && Number.isFinite(item.valorAntes) &&
+      Number.isFinite(item.valorDepois) && Number.isFinite(item.diferenca)) &&
+    !!resposta.indicadores && Number.isFinite(resposta.indicadores.totalCobrado);
+}
+
+function recebimentosValidos(resposta: RecebimentosEvento): boolean {
+  return !!resposta && typeof resposta.lancamentoId === 'string' &&
+    Number.isFinite(resposta.valor) && Number.isFinite(resposta.recebido) &&
+    Number.isFinite(resposta.saldo) && Number.isFinite(resposta.credito) &&
+    ['Pendente', 'Pago', 'Atrasado'].includes(resposta.status) &&
+    typeof resposta.pagamentoSemDados === 'boolean' &&
+    Array.isArray(resposta.recebimentos) && resposta.recebimentos.every(item =>
+      typeof item.id === 'string' && dataCivilValida(item.data) && Number.isFinite(item.valor) &&
+      typeof item.ativo === 'boolean' && Array.isArray(item.itens) && item.itens.every(distribuicao =>
+        Number.isFinite(distribuicao.valor))) &&
+    Array.isArray(resposta.itens) && resposta.itens.every(item =>
+      typeof item.titulo === 'string' && Number.isFinite(item.valor) &&
+      Number.isFinite(item.recebido) && Number.isFinite(item.saldo) &&
+      ['EmAberto', 'Parcial', 'Quitado'].includes(item.situacao));
 }
 
 @Injectable({ providedIn: 'root' })
@@ -102,6 +142,55 @@ export class EventosService {
   }
   estornarParticipante(id: string, membroId: string, conteudo: EstornarParticipante) {
     return this.api.post<EventoDto>(`/Eventos/${encodeURIComponent(id)}/Participantes/${encodeURIComponent(membroId)}/Estorno`, conteudo);
+  }
+  obterRecebimentos(lancamentoId: string) {
+    return this.api.get<RecebimentosEvento>(`/Lancamentos/${encodeURIComponent(lancamentoId)}/Recebimentos`).pipe(map(resposta => {
+      if (!recebimentosValidos(resposta) || resposta.lancamentoId !== lancamentoId) {
+        throw new Error('Resposta inválida ao consultar os recebimentos.');
+      }
+      return resposta;
+    }));
+  }
+  registrarRecebimento(lancamentoId: string, conteudo: RegistrarRecebimentoInput, chave: string) {
+    return this.api.post<RegistrarRecebimentoResponse>(
+      `/Lancamentos/${encodeURIComponent(lancamentoId)}/Recebimentos`,
+      conteudo,
+      { headers: { 'Idempotency-Key': chave } },
+    ).pipe(map(resposta => {
+      if (!resposta || typeof resposta.criado !== 'boolean' || typeof resposta.recebimentoId !== 'string' ||
+          !recebimentosValidos(resposta.situacao) || resposta.situacao.lancamentoId !== lancamentoId) {
+        throw new Error('Resposta inválida ao registrar o recebimento.');
+      }
+      return resposta;
+    }));
+  }
+  preverAjusteParticipante(eventoId: string, participanteId: string, conteudo: AjusteParticipanteInput) {
+    return this.api.post<AjusteParticipanteResponse>(
+      `/Eventos/${encodeURIComponent(eventoId)}/Participantes/${encodeURIComponent(participanteId)}/Ajuste/Previa`,
+      conteudo,
+    ).pipe(map(resposta => {
+      if (!ajusteParticipanteValido(resposta) || resposta.confirmado) {
+        throw new Error('Resposta inválida ao pré-visualizar o ajuste.');
+      }
+      return resposta;
+    }));
+  }
+  ajustarParticipante(eventoId: string, participanteId: string, conteudo: AjusteParticipanteInput) {
+    return this.api.put<AjusteParticipanteResponse>(
+      `/Eventos/${encodeURIComponent(eventoId)}/Participantes/${encodeURIComponent(participanteId)}/Ajuste`,
+      conteudo,
+    ).pipe(map(resposta => {
+      if (!ajusteParticipanteValido(resposta) || !resposta.confirmado) {
+        throw new Error('Resposta inválida ao confirmar o ajuste.');
+      }
+      return resposta;
+    }));
+  }
+  devolverCredito(eventoId: string, participanteId: string, versao: string, motivo: string) {
+    return this.api.post<EventoDto>(
+      `/Eventos/${encodeURIComponent(eventoId)}/Participantes/${encodeURIComponent(participanteId)}/Credito/Devolucao`,
+      { versao, motivo },
+    );
   }
   excluir(id: string, versao: string, motivo: string) {
     return this.api.delete<void>(`/Eventos/${encodeURIComponent(id)}`, { body: { versao, motivo } });

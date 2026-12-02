@@ -5,13 +5,16 @@ import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, OnCha
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Subject, auditTime, catchError, filter, finalize, map, merge, of, switchMap } from 'rxjs';
-import { EventoDto, EventoLancamento, EventoParticipante, MinhaDevolucao } from '../../../core/models/evento.model';
+import {
+  EventoDto, EventoFichaFinanceira, EventoLancamento, EventoParticipante, MinhaDevolucao,
+} from '../../../core/models/evento.model';
 import { EventosService } from '../../../core/services/eventos';
 import { NotificacoesService } from '../../../core/services/notificacoes';
 import { PermissoesService } from '../../../core/services/permissoes';
 import { ToastService } from '../../../core/services/toast.service';
 import { User } from '../../../core/services/user';
 import { EventoFormulario } from '../formulario/evento-formulario';
+import { EventoParticipanteFinanceiro } from './evento-participante-financeiro';
 import { erroEvento, formatarData, liquidacaoConfirmavel, motivoValido, nomeEvento, respostaIncerta } from '../eventos.utils';
 
 type DestinoSaida = 'fechar' | 'voltar' | 'estorno';
@@ -40,7 +43,7 @@ function situacaoCobranca(cobranca: EventoLancamento) {
 }
 
 @Component({
-  selector: 'app-evento-detalhes', imports: [A11yModule, FormsModule, CurrencyPipe, NgTemplateOutlet, EventoFormulario],
+  selector: 'app-evento-detalhes', imports: [A11yModule, FormsModule, CurrencyPipe, NgTemplateOutlet, EventoFormulario, EventoParticipanteFinanceiro],
   templateUrl: './evento-detalhes.html', styleUrl: './evento-detalhes.scss',
 })
 export class EventoDetalhes implements OnInit, OnChanges {
@@ -69,19 +72,23 @@ export class EventoDetalhes implements OnInit, OnChanges {
     Atrasado: 'Atrasada',
   };
   readonly evento = signal<EventoDto | null>(null);
+  readonly fichaParticipanteId = signal<string | null>(null);
   readonly participantes = computed(() => {
     const evento = this.evento();
     if (!evento) return [];
 
     const inscritos = new Set(evento.membros);
     return this.participantesComHistorico().map(id => {
-      const cobrancas = evento.lancamentos.filter(l => l.membroId === id).map(l => ({
+      const composicao = evento.participantes?.find(p => p.participanteId === id);
+      const cobrancas = evento.lancamentos.filter(l => (l.membroId ?? l.visitanteId) === id).map(l => ({
         ...l, situacao: situacaoCobranca(l),
       }));
       const isencoes = (evento.isencoes ?? []).filter(i => i.membroId === id);
       return {
-        id, inscrito: inscritos.has(id), cobrancas, isencoes,
-        devolucoes: (evento.devolucoes ?? []).filter(d => d.membroId === id),
+        id, nome: composicao?.nome ?? null, composicao,
+        inscrito: inscritos.has(id) || !!composicao, cobrancas, isencoes,
+        devolucoes: (evento.devolucoes ?? []).filter(d => d.membroId === id ||
+          evento.lancamentos.some(l => l.id === d.lancamentoOrigemId && (l.membroId ?? l.visitanteId) === id)),
         situacao: isencoes.length ? SITUACOES_COBRANCA.isento : cobrancas.length === 1 ? cobrancas[0].situacao : null,
       };
     });
@@ -99,6 +106,11 @@ export class EventoDetalhes implements OnInit, OnChanges {
   readonly liquidacaoConfirmavel = liquidacaoConfirmavel;
   readonly nomeEvento = nomeEvento;
   readonly formatarData = formatarData;
+  readonly fichaParticipante = computed(() => {
+    const id = this.fichaParticipanteId();
+    return id ? this.fichaFinanceiraParticipante(id) : null;
+  });
+  readonly tituloFicha = computed(() => this.fichaParticipante()?.nome ?? null);
   modo: 'detalhes' | 'editar' | 'criar' | 'excluir' | 'estornar' = 'detalhes';
   descarte: DestinoSaida | null = null;
   private focoAntesDescarte: HTMLElement | null = null;
@@ -176,6 +188,13 @@ export class EventoDetalhes implements OnInit, OnChanges {
     this.consultaFinanceira.next(id);
     this.focarInicio();
   }
+  abrirFichaFinanceira(participanteId: string): void {
+    if (!this.evento() || !this.participantes().some(p => p.id === participanteId) ||
+        !this.acesso.tem('eventos.consultar')) return;
+    this.fichaParticipanteId.set(participanteId);
+    this.focarInicio();
+  }
+  fecharFichaFinanceira(): void { this.fichaParticipanteId.set(null); }
   recarregarFinanceiro(): void {
     if (this.id && this.financeiro().estado !== 'carregando') this.consultaFinanceira.next(this.id);
   }
@@ -204,15 +223,21 @@ export class EventoDetalhes implements OnInit, OnChanges {
     const e = this.evento();
     return e ? [...new Set([
       ...e.membros,
-      ...e.lancamentos.map(l => l.membroId),
-      ...(e.devolucoes ?? []).map(d => d.membroId),
+      ...e.lancamentos.flatMap(l => [l.membroId, l.visitanteId].filter((id): id is string => !!id)),
+      ...(e.participantes ?? []).map(p => p.participanteId),
+      ...(e.devolucoes ?? []).flatMap(d => {
+        if (d.membroId) return [d.membroId];
+        const origem = e.lancamentos.find(l => l.id === d.lancamentoOrigemId);
+        const participanteId = origem?.membroId ?? origem?.visitanteId;
+        return participanteId ? [participanteId] : [];
+      }),
       ...(e.isencoes ?? []).map(i => i.membroId),
     ])] : [];
   }
   podeEstornar(membroId: string): boolean {
     const e = this.evento();
     return !!e && Array.isArray(e.devolucoes) && this.acesso.tem('eventos.editar') &&
-      e.lancamentos.some(l => l.membroId === membroId && l.status === 'Pago');
+      e.lancamentos.some(l => (l.membroId ?? l.visitanteId) === membroId && l.status === 'Pago');
   }
   pedirEstorno(membroId: string): void {
     const e = this.evento();
@@ -263,7 +288,57 @@ export class EventoDetalhes implements OnInit, OnChanges {
     this.operacaoIncerta.set(tipo === 'incerta' ? 'edicao' : null);
     this.conflito.set(tipo === 'conflito');
   }
-  nomeMembro(id: string): string { return this.nomes()[id] || `Participante ${id}`; }
+  nomeMembro(id: string): string {
+    return this.evento()?.participantes?.find(p => p.participanteId === id)?.nome ||
+      this.nomes()[id] || `Participante ${id}`;
+  }
+  fichaFinanceiraParticipante(id: string): EventoFichaFinanceira | null {
+    const evento = this.evento();
+    if (!evento) return null;
+    const composicao = evento.participantes?.find(p => p.participanteId === id);
+    if (composicao) {
+      return {
+        participanteId: composicao.participanteId,
+        nome: composicao.nome || this.nomeMembro(id),
+        cobrancaId: composicao.cobrancaId,
+        rateado: true,
+        isento: false,
+        motivoIsencao: null,
+        status: composicao.status,
+        valor: composicao.valor,
+        recebido: composicao.recebido,
+        saldo: composicao.saldo,
+        credito: composicao.credito,
+        parcelas: composicao.parcelas,
+        extras: composicao.extras,
+      };
+    }
+
+    const lancamento = evento.lancamentos.find(l => (l.membroId ?? l.visitanteId) === id);
+    const isencao = (evento.isencoes ?? []).find(i => i.membroId === id);
+    const valor = lancamento?.valor ?? 0;
+    const recebido = lancamento
+      ? lancamento.valorPago ?? (lancamento.status === 'Pendente' || lancamento.status === 'Atrasado' ? 0 : null)
+      : isencao ? 0 : null;
+    const saldo = recebido !== null
+      ? Math.max(0, valor - recebido)
+      : lancamento?.status === 'Pendente' || lancamento?.status === 'Atrasado' ? valor : null;
+    return {
+      participanteId: id,
+      nome: this.nomeMembro(id),
+      cobrancaId: lancamento?.id ?? null,
+      rateado: false,
+      isento: !!isencao,
+      motivoIsencao: isencao?.motivo ?? null,
+      status: lancamento?.status ?? null,
+      valor,
+      recebido,
+      saldo,
+      credito: 0,
+      parcelas: [],
+      extras: [],
+    };
+  }
   private focarInicio(): void {
     // O botão de origem sai do DOM na troca de modo; preserva o foco dentro do diálogo.
     afterNextRender(() => {

@@ -26,6 +26,18 @@ function devolucaoValida(devolucao: MinhaDevolucao): boolean {
     (devolucao.justificativa == null || typeof devolucao.justificativa === 'string');
 }
 
+function itensAdicionaisValidos(itens: unknown): boolean {
+  return itens == null || (Array.isArray(itens) &&
+    itens.every(item => item != null &&
+      typeof item === 'object' &&
+      typeof (item as { titulo?: unknown }).titulo === 'string' &&
+      (item as { titulo: string }).titulo.trim().length > 0 &&
+      typeof (item as { valor?: unknown }).valor === 'number' &&
+      Number.isFinite((item as { valor: number }).valor) &&
+      (item as { valor: number }).valor > 0 &&
+      Number.isSafeInteger(Math.round((item as { valor: number }).valor * 100))));
+}
+
 @Injectable({ providedIn: 'root' })
 export class EventosService {
   private readonly api = inject(ApiService);
@@ -33,7 +45,13 @@ export class EventosService {
   readonly cadastroPendente = signal<{ conteudo: CriarEvento; chave: string } | null>(null);
 
   listar(periodo: PeriodoEventos) {
-    return this.api.get<EventosResponse>('/Eventos', { params: { ...periodo } });
+    return this.api.get<EventosResponse>('/Eventos', { params: { ...periodo } }).pipe(map(resposta => {
+      if (!resposta || !Array.isArray(resposta.items) ||
+          !resposta.items.every(evento => itensAdicionaisValidos(evento?.itensAdicionais))) {
+        throw new Error('Resposta inválida ao consultar eventos.');
+      }
+      return resposta;
+    }));
   }
   listarMeusEventos() {
     return this.api.get<MeusEventosResponse>('/Me/Eventos').pipe(map(resposta => {
@@ -59,13 +77,28 @@ export class EventosService {
   }
   obter(id: string) {
     // De volta à tela de Eventos, o detalhe consulta o cadastro novamente após mudanças na Tesouraria.
-    return this.api.get<EventoDto>(`/Eventos/${encodeURIComponent(id)}`);
+    return this.api.get<EventoDto>(`/Eventos/${encodeURIComponent(id)}`).pipe(map(evento => {
+      if (!evento || !itensAdicionaisValidos(evento.itensAdicionais)) {
+        throw new Error('Resposta inválida ao consultar o evento.');
+      }
+      return evento;
+    }));
   }
   criar(conteudo: CriarEvento, chave: string) {
-    return this.api.post<EventoDto>('/Eventos', conteudo, { headers: { 'Idempotency-Key': chave } });
+    return this.api.post<EventoDto>('/Eventos', conteudo, { headers: { 'Idempotency-Key': chave } }).pipe(map(evento => {
+      if (!evento || !itensAdicionaisValidos(evento.itensAdicionais)) {
+        throw new Error('Resposta inválida ao cadastrar o evento.');
+      }
+      return evento;
+    }));
   }
   editar(id: string, conteudo: EditarEvento) {
-    return this.api.put<EventoDto>(`/Eventos/${encodeURIComponent(id)}`, conteudo);
+    return this.api.put<EventoDto>(`/Eventos/${encodeURIComponent(id)}`, conteudo).pipe(map(evento => {
+      if (!evento || !itensAdicionaisValidos(evento.itensAdicionais)) {
+        throw new Error('Resposta inválida ao atualizar o evento.');
+      }
+      return evento;
+    }));
   }
   estornarParticipante(id: string, membroId: string, conteudo: EstornarParticipante) {
     return this.api.post<EventoDto>(`/Eventos/${encodeURIComponent(id)}/Participantes/${encodeURIComponent(membroId)}/Estorno`, conteudo);

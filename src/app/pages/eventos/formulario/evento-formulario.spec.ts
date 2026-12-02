@@ -86,6 +86,22 @@ describe('Formulário de eventos: efeitos financeiros e confirmação', () => {
     expect(a.titulo).toBe('  Inscrição ');
   });
 
+  it('calcula R$ 142,50 por participante e R$ 285 para dois participantes', () => {
+    const { c } = formulario();
+    c.modelo.membros = ['m1', 'm2'];
+    c.seguroAtivo = true;
+    c.modelo.seguroObrigatorio = 100;
+    adicionar(c, 'Inscrição', 30);
+    adicionar(c, 'Material', 12.5);
+
+    c.modelo.titulo = 'Reunião do clube';
+    c.modelo.local = 'Igreja';
+    c.revisar();
+
+    expect(c.porMembro()).toBe(142.5);
+    expect(c.total()).toBe(285);
+  });
+
   it('remove linhas iniciais, intermediárias e finais sem alterar as restantes e envia lista vazia', () => {
     const { c } = formulario(comAdicionais);
     expect(c.temAlteracoes()).toBe(false);

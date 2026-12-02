@@ -97,8 +97,21 @@ E2E_EMAIL=... E2E_PASSWORD=... npx playwright test --project=real-backend   # lo
 
 Regras da API refletidas na UI: `finalidade` é lista fechada (Mensalidade, Campori, Acampamento, Uniflash, Doação, Evento, Outros);
 `categoria` Evento/Clube; `tipoFluxo` Entrada/Saida; vencimento (`yyyy-MM-dd`) não pode estar no passado ao registrar;
-lançamentos gerados por evento (`eventoId`) só se alteram em `/api/Eventos`. O beneficiário vem de `GET /api/Usuarios`.
+lançamentos de eventos legados (`eventoId`) só se alteram em `/api/Eventos`. O beneficiário vem de `GET /api/Usuarios`.
 O menu lateral lista apenas destinos com página: Dashboard, Desbravadores e Tesouraria. A rota antiga `/lancamentos` redireciona para Tesouraria.
+
+### Ficha financeira de eventos rateados
+
+No modal de Eventos, cada card de participante abre a ficha no mesmo diálogo. Eventos `RateioPorItem` exibem itens,
+valores atribuídos, recebidos, em aberto e histórico. Eventos legados mostram o resumo conhecido e informam que não têm
+histórico itemizado nem recebimentos parciais. Para rateados, a UI usa `GET /api/Lancamentos/{id}/Recebimentos`
+(`financeiro.lancamentos.consultar`); recebimentos parciais exigem distribuição exata entre os itens e são enviados a
+`POST /api/Lancamentos/{id}/Recebimentos` com `Idempotency-Key` (`financeiro.pagamentos.registrar`).
+
+Os ajustes usam `POST /api/Eventos/{id}/Participantes/{participanteId}/Ajuste/Previa` antes da confirmação por
+`PUT .../Ajuste`; a prévia contém o impacto nos demais participantes. Adicionais exclusivos também são enviados nesse
+ajuste. Crédito resultante permanece explícito e pode ser devolvido pelo fluxo da tesouraria em
+`POST .../Credito/Devolucao`. Essas operações exigem `eventos.editar`; após sucesso, o modal consulta o evento novamente.
 
 ### Alteração de e-mail do titular
 

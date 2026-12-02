@@ -439,6 +439,112 @@ describe('Detalhes: minha situação financeira', () => {
   });
 });
 
+describe('Detalhes: ficha financeira de participante rateado', () => {
+  let fixture: ComponentFixture<EventoDetalhes>;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(), provideHttpClientTesting(),
+        { provide: PermissoesService, useValue: { tem: () => true } },
+        { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+        { provide: NotificacoesService, useValue: { eventosAlterados$: EMPTY } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(EventoDetalhes);
+  });
+
+  afterEach(() => http.verify());
+
+  it('abre a ficha ao clicar no nome e apresenta a pessoa no topo do mesmo modal', () => {
+    const rateado: EventoDto = {
+      ...evento,
+      modalidadeCobranca: 'RateioPorItem',
+      participantes: [{
+        participanteId: 'm1', tipo: 'Membro', membroId: 'm1', visitanteId: null, nome: 'Ana',
+        cobrancaId: 'l1', status: 'Pendente', valor: 5, recebido: 0, saldo: 5, credito: 0,
+        parcelas: [{
+          itemId: 'i1', titulo: 'Inscrição', modalidade: 'PorParticipante', elegivel: true,
+          valorFixado: null, valor: 5, recebido: 0, saldo: 5,
+        }],
+        extras: [],
+      }],
+    };
+    fixture.componentRef.setInput('id', rateado.id);
+    fixture.detectChanges();
+
+    http.expectOne('/api/Membros').flush([]);
+    http.expectOne('/api/Eventos/e1').flush(rateado);
+    http.expectOne('/api/Me/Eventos/e1').flush(null, { status: 404, statusText: 'Not Found' });
+    http.expectOne(request => request.url === '/api/Eventos').flush({
+      items: [rateado], dataMinimaCadastro: '2026-11-01',
+    });
+    fixture.detectChanges();
+
+    const card = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.participant-card');
+    expect(card?.textContent).toContain('Ana');
+    card!.click();
+    fixture.detectChanges();
+    http.expectOne('/api/Lancamentos/l1/Recebimentos').flush({
+      lancamentoId: 'l1', valor: 5, recebido: 0, saldo: 5, credito: 0, status: 'Pendente',
+      pagamentoSemDados: false, recebimentos: [], itens: [{
+        itemId: 'i1', extraId: null, titulo: 'Inscrição', valor: 5, recebido: 0, saldo: 5, situacao: 'EmAberto',
+      }],
+    });
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('#evento-dialog-title')?.textContent).toContain('Ana');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Ficha financeira');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Inscrição');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Voltar aos participantes');
+  });
+
+  it('abre cards de participantes de eventos legados e indica os limites do histórico', () => {
+    const legado: EventoDto = {
+      ...evento,
+      membros: ['m1', 'm2'],
+      quantidadeMembros: 2,
+      lancamentos: [{ id: 'l1', membroId: 'm1', valor: 50, valorPago: null, status: 'Pendente' }],
+      isencoes: [{
+        membroId: 'm2', lancamentoId: 'l2', motivo: 'Isenção aprovada',
+        isentoPorUsuarioId: 'u1', isentoEmUtc: '2026-11-17T12:00:00Z',
+      }],
+    };
+    fixture.componentRef.setInput('id', legado.id);
+    fixture.detectChanges();
+
+    http.expectOne('/api/Membros').flush([
+      { id: 'm1', nome: 'Victor Novais Ribeiro' }, { id: 'm2', nome: 'Pailla Karynny da Silva Pereira' },
+    ]);
+    http.expectOne('/api/Eventos/e1').flush(legado);
+    http.expectOne('/api/Me/Eventos/e1').flush(null, { status: 404, statusText: 'Not Found' });
+    http.expectOne(request => request.url === '/api/Eventos').flush({
+      items: [legado], dataMinimaCadastro: '2026-11-01',
+    });
+    fixture.detectChanges();
+
+    const cards = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.participant-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Victor Novais Ribeiro');
+    cards[0].click();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('#evento-dialog-title')?.textContent).toContain('Victor Novais Ribeiro');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('50,00');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('formato financeiro legado');
+    http.expectNone('/api/Lancamentos/l1/Recebimentos');
+
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.back')!.click();
+    fixture.detectChanges();
+    const cartaoIsento = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.participant-card')[1];
+    cartaoIsento.click();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Isenção aprovada');
+    http.expectNone(request => request.url.includes('/Recebimentos'));
+  });
+});
+
 describe('Detalhes: sincronização financeira por notificações REST', () => {
   afterEach(() => vi.restoreAllMocks());
 

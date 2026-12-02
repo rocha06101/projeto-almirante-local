@@ -1,0 +1,231 @@
+<section class="participant-finance" aria-labelledby="ficha-financeira-titulo">
+  <button type="button" class="back" [disabled]="ocupado()" (click)="voltar.emit()">← Voltar aos participantes</button>
+  <h3 id="ficha-financeira-titulo">Ficha financeira</h3>
+  <p class="participant-name">{{ participante.nome || 'Participante' }}</p>
+
+  @if (erro()) {
+    <p class="feedback" role="alert">{{ erro() }}</p>
+    @if (conflito()) {
+      <button type="button" [disabled]="ocupado()" (click)="atualizarDados()">Atualizar dados</button>
+    }
+  }
+  @if (carregando()) { <p role="status">Carregando recebimentos…</p> }
+
+  @if (!participante.rateado) {
+    <section class="legacy-summary" aria-labelledby="cobranca-legada-titulo">
+      <h4 id="cobranca-legada-titulo">Cobrança do participante</h4>
+      @if (participante.isento) {
+        <p><strong>Isento</strong></p>
+        @if (participante.motivoIsencao) { <p>Motivo da isenção: {{ participante.motivoIsencao }}</p> }
+      } @else if (participante.cobrancaId) {
+        <dl class="summary">
+          <div><dt>Valor cobrado</dt><dd>{{ participante.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+          <div><dt>Status</dt><dd>{{ participante.status || 'Não informado' }}</dd></div>
+          <div><dt>Recebido</dt><dd>{{ participante.recebido === null ? 'Não informado' : (participante.recebido | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+          <div><dt>Em aberto</dt><dd>{{ participante.saldo === null ? 'Não informado' : (participante.saldo | currency:'BRL':'symbol':'1.2-2':'pt-BR') }}</dd></div>
+        </dl>
+      } @else {
+        <p>Não há cobrança individual ativa para este participante.</p>
+      }
+      <p class="notice">Este evento usa o formato financeiro legado. Histórico por item e recebimentos parciais estão disponíveis somente em eventos rateados.</p>
+    </section>
+  } @else if (painel() === 'detalhe') {
+    <dl class="summary">
+      <div><dt>Total cobrado</dt><dd>{{ participante.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+      <div><dt>Recebido</dt><dd>{{ participante.recebido | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+      <div><dt>Em aberto</dt><dd>{{ participante.saldo | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+      @if (participante.credito > 0) {
+        <div><dt>Crédito</dt><dd>{{ participante.credito | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</dd></div>
+      }
+    </dl>
+
+    <h4>Itens da cobrança</h4>
+    <div class="items">
+      @for (parcela of participante.parcelas; track parcela.itemId) {
+        <article>
+          <strong>{{ parcela.titulo }}</strong>
+          <span>Atribuído: {{ parcela.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+          <span>Recebido: {{ parcela.recebido | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+          <span>Em aberto: {{ parcela.saldo | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+        </article>
+      }
+      @for (extra of participante.extras; track extra.id) {
+        <article>
+          <strong>{{ extra.titulo }} <small>· cobrança individual</small></strong>
+          <span>Atribuído: {{ extra.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+          <span>Recebido: {{ extra.recebido | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+          <span>Em aberto: {{ extra.saldo | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</span>
+        </article>
+      }
+      @if (!participante.parcelas.length && !participante.extras.length) {
+        <p>Não há itens detalhados nesta cobrança.</p>
+      }
+    </div>
+
+    <h4>Histórico de recebimentos</h4>
+    @if (recebimentos(); as historico) {
+      @if (historico.pagamentoSemDados) {
+        <p class="notice">Há um pagamento legado sem data ou valor confiável; ele não foi incluído no histórico de movimentações.</p>
+      }
+      @if (historico.recebimentos.length) {
+        <ol class="history">
+          @for (recebimento of historico.recebimentos; track recebimento.id) {
+            <li [class.reversed]="!recebimento.ativo">
+              <strong>{{ recebimento.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong>
+              <span>{{ recebimento.data }}</span>
+              <span>{{ recebimento.ativo ? 'Recebido' : 'Estornado' }}</span>
+              @if (recebimento.itens.length) {
+                <ul>
+                  @for (alocacao of recebimento.itens; track $index) {
+                    <li>{{ alocacao.titulo || 'Item' }}: {{ alocacao.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</li>
+                  }
+                </ul>
+              }
+              @if (recebimento.estornoMotivo) { <small>Estorno: {{ recebimento.estornoMotivo }}</small> }
+            </li>
+          }
+        </ol>
+      } @else {
+        <p>Nenhum recebimento registrado.</p>
+      }
+    }
+
+    <div class="actions">
+      @if (participante.saldo !== null && participante.saldo > 0 && acesso.tem('financeiro.pagamentos.registrar')) {
+        <button type="button" class="primary" [disabled]="ocupado() || conflito()" (click)="abrirRecebimento()">Registrar recebimento</button>
+      }
+      @if (podeAjustar) {
+        <button type="button" [disabled]="ocupado()" (click)="abrirAjuste()">Ajustar rateio</button>
+        <button type="button" [disabled]="ocupado()" (click)="abrirAjuste(true)">Adicionar cobrança individual</button>
+      }
+      @if (participante.credito > 0 && podeAjustar) {
+        <button type="button" class="danger-outline" [disabled]="ocupado()" (click)="abrirDevolucaoCredito()">Devolver crédito</button>
+      }
+    </div>
+  } @else if (painel() === 'recebimento') {
+    <form (ngSubmit)="registrarRecebimento()">
+      <h4>Registrar recebimento</h4>
+      <label>Data do recebimento
+        <input type="date" name="dataRecebimento" [ngModel]="dataRecebimento()" (ngModelChange)="dataRecebimento.set($event)" [disabled]="ocupado() || conflito()">
+      </label>
+      <label>Valor recebido
+        <input type="number" name="valorRecebimento" min="0.01" step="0.01" [max]="participante.saldo"
+          [ngModel]="valorRecebimento()" (ngModelChange)="valorRecebimento.set($event)" [disabled]="ocupado() || conflito()">
+      </label>
+      <fieldset>
+        <legend>Distribuição por item</legend>
+        @for (item of itensCobranca; track item.chave) {
+          <label>{{ item.titulo }} · saldo {{ item.saldo | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}
+            <input type="number" min="0" step="0.01" [max]="item.saldo" [name]="'alocacao-' + $index"
+              [ngModel]="alocacoes()[item.chave]" (ngModelChange)="definirAlocacao(item.chave, $event)"
+              [disabled]="ocupado() || conflito()">
+          </label>
+        }
+      </fieldset>
+      <p class="allocation-total">Distribuído: {{ totalAlocado | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}
+        · A distribuir: {{ saldoAAlocar | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</p>
+      @if (saldoAAlocar !== 0) { <p class="notice">A soma distribuída deve corresponder exatamente ao valor recebido.</p> }
+      <footer>
+        <button type="button" [disabled]="ocupado()" (click)="painel.set('detalhe')">Cancelar</button>
+        <button type="submit" class="primary" [disabled]="!podeRegistrarRecebimento">
+          {{ ocupado() ? 'Registrando…' : 'Confirmar recebimento' }}
+        </button>
+      </footer>
+    </form>
+  } @else if (painel() === 'ajuste') {
+    <form (ngSubmit)="preverAjuste()">
+      <h4>Ajustar cobrança individual</h4>
+      <p>As mudanças em itens de custo fixo podem redistribuir valores entre participantes. Confira o impacto antes de confirmar.</p>
+      <fieldset>
+        <legend>Rateio por item</legend>
+        @for (item of participante.parcelas; track item.itemId; let i = $index) {
+          <div class="edit-item">
+            <label class="check">
+              <input type="checkbox" [name]="'elegivel-' + i" [ngModel]="itensAjuste()[i]?.elegivel"
+                (ngModelChange)="atualizarElegibilidade(i, $event)" [disabled]="ocupado() || conflito()">
+              {{ item.titulo }} · atual {{ item.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}
+            </label>
+            <label>Valor fixado (opcional)
+              <input type="number" min="0" step="0.01" [name]="'fixado-' + i"
+                [ngModel]="itensAjuste()[i]?.valorFixado"
+                (ngModelChange)="atualizarValorFixado(i, $event === '' ? null : $event)"
+                [disabled]="ocupado() || conflito() || !itensAjuste()[i]?.elegivel">
+            </label>
+          </div>
+        }
+      </fieldset>
+      <fieldset>
+        <legend>Cobranças individuais adicionais</legend>
+        @for (extra of extrasAjuste(); track extra.id ?? $index; let i = $index) {
+          <div class="edit-extra">
+            <label>Descrição
+              <input type="text" maxlength="100" [name]="'extra-titulo-' + i" [ngModel]="extra.titulo"
+                (ngModelChange)="atualizarExtra(i, 'titulo', $event)" [disabled]="ocupado() || conflito()">
+            </label>
+            <label>Valor
+              <input type="number" min="0.01" step="0.01" [name]="'extra-valor-' + i" [ngModel]="extra.valor"
+                (ngModelChange)="atualizarExtra(i, 'valor', $event)" [disabled]="ocupado() || conflito()">
+            </label>
+            <button type="button" [disabled]="ocupado() || conflito()" (click)="removerExtra(i)">Remover adicional</button>
+          </div>
+        }
+        <button type="button" [disabled]="ocupado() || conflito()" (click)="adicionarExtra()">Adicionar item exclusivo</button>
+      </fieldset>
+      <label>Motivo do ajuste
+        <textarea name="motivoAjuste" maxlength="255" [ngModel]="motivoAjuste()" (ngModelChange)="motivoAjuste.set($event); invalidarPrevia()" [disabled]="ocupado() || conflito()"></textarea>
+      </label>
+      @if (previa(); as p) {
+        <section class="preview" aria-labelledby="impacto-ajuste-titulo">
+          <h5 id="impacto-ajuste-titulo">Impacto antes da confirmação</h5>
+          <p>Nova cobrança de {{ p.participante.valor | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}.
+            @if (p.participante.credito > 0) {
+              Crédito excedente: {{ p.participante.credito | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}. A devolução, quando necessária, é encaminhada à tesouraria.
+            }
+          </p>
+          <p>Total cobrado do evento: {{ p.indicadores.totalCobrado | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</p>
+          @if (p.impactos.length) {
+            <ul>
+              @for (impacto of p.impactos; track impacto.participanteId) {
+                <li>{{ impacto.nome || 'Participante' }}:
+                  {{ impacto.valorAntes | currency:'BRL':'symbol':'1.2-2':'pt-BR' }} →
+                  {{ impacto.valorDepois | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}
+                  ({{ impacto.diferenca >= 0 ? '+' : '' }}{{ impacto.diferenca | currency:'BRL':'symbol':'1.2-2':'pt-BR' }})
+                </li>
+              }
+            </ul>
+          } @else {
+            <p>Nenhuma outra cobrança será alterada.</p>
+          }
+        </section>
+      }
+      <footer>
+        <button type="button" [disabled]="ocupado()" (click)="painel.set('detalhe')">Cancelar</button>
+        @if (previa()) {
+          <button type="button" class="primary" [disabled]="ocupado() || conflito()" (click)="confirmarAjuste()">
+            {{ ocupado() ? 'Salvando…' : 'Confirmar ajuste' }}
+          </button>
+        } @else {
+          <button type="submit" class="primary" [disabled]="ocupado() || conflito() || !motivoAjuste().trim() || !ajusteValido()">
+            {{ ocupado() ? 'Calculando impacto…' : 'Pré-visualizar impacto' }}
+          </button>
+        }
+      </footer>
+    </form>
+  } @else {
+    <form (ngSubmit)="devolverCredito()">
+      <h4>Devolver crédito</h4>
+      <p>Crédito disponível: <strong>{{ participante.credito | currency:'BRL':'symbol':'1.2-2':'pt-BR' }}</strong>.
+        A devolução será encaminhada à tesouraria e preservará o histórico dos recebimentos.</p>
+      <label>Motivo
+        <textarea name="creditoMotivo" maxlength="255" [ngModel]="creditoMotivo()" (ngModelChange)="creditoMotivo.set($event)" [disabled]="ocupado() || conflito()"></textarea>
+      </label>
+      <label class="check"><input type="checkbox" name="confirmaDevolucao" [ngModel]="confirmaDevolucao()" (ngModelChange)="confirmaDevolucao.set($event)" [disabled]="ocupado() || conflito()">Confirmo a devolução deste crédito.</label>
+      <footer>
+        <button type="button" [disabled]="ocupado()" (click)="painel.set('detalhe')">Cancelar</button>
+        <button type="submit" class="danger" [disabled]="ocupado() || conflito() || !creditoMotivo().trim() || !confirmaDevolucao()">
+          {{ ocupado() ? 'Registrando…' : 'Confirmar devolução' }}
+        </button>
+      </footer>
+    </form>
+  }
+</section>
